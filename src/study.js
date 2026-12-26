@@ -1,0 +1,165 @@
+// Studietijd, munten en de ranglijst. Kent het scherm en de server niet, zodat het los te testen is.
+const pad = (n) => String(n).padStart(2, '0');
+export function dayKey(now) {
+  const d = new Date(now);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+export function weekStart(now) {
+  const d = new Date(now);
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); // een week begint op maandag
+  return d.getTime();
+}
+export const weekKey = (now) => dayKey(weekStart(now));
+
+export const GOALS = [25, 50, 90, 0]; // minuten; 0 is zonder einde
+const BONUS = { 25: 5, 50: 15, 90: 30 };
+const MAX_FREE = 4 * 3600; // wie vergeet te stoppen, krijgt hoogstens vier uur
+export const STALE = 210_000; // zo lang mag iemand niets van zich laten horen
+const limit = (session) => (session.goal ? session.goal * 60 : MAX_FREE);
+
+export function start({ room, goal, how, subject }, now) {
+  return { room, goal, how, subject, since: now, done: 0, banked: 0 };
+}
+export function elapsed(session, now) {
+  const running = session.since === null ? 0 : Math.max(0, (now - session.since) / 1000);
+  return Math.min(limit(session), Math.floor(session.done + running));
+}
+export const isDone = (session, now) => elapsed(session, now) >= limit(session);
+export function pause(session, now) {
+  if (session.since !== null) Object.assign(session, { done: elapsed(session, now), since: null });
+}
+export function resume(session, now) {
+  if (session.since === null) session.since = now;
+}
+
+// Schrijft de tijd sinds de vorige keer bij. Elke volle minuut is een munt.
+export function bank(state, now) {
+  const { session } = state;
+  const total = elapsed(session, now);
+  const extra = total - session.banked;
+  if (extra <= 0) return;
+  const day = dayKey(now), week = weekKey(now);
+  state.day = { k: day, s: (state.day?.k === day ? state.day.s : 0) + extra };
+  state.week = { k: week, s: (state.week?.k === week ? state.week.s : 0) + extra };
+  state.days[day] = (state.days[day] ?? 0) + extra;
+  for (const old of Object.keys(state.days).sort().slice(0, -60)) delete state.days[old];
+  const subject = session.subject || 'Zonder vak';
+  state.subjects[subject] = (state.subjects[subject] ?? 0) + extra;
+  const names = Object.keys(state.subjects);
+  if (names.length > 30) delete state.subjects[names.filter((name) => name !== subject).sort((a, b) => state.subjects[a] - state.subjects[b])[0]];
+  if (new Date(now).getHours() < 8) state.early = true;
+  state.total += extra;
+  state.coins += Math.floor(total / 60) - Math.floor(session.banked / 60);
+  session.banked = total;
+}
+export function finish(state, now) {
+  bank(state, now);
+  const { session } = state;
+  const reached = session.goal > 0 && isDone(session, now);
+  const bonus = reached ? BONUS[session.goal] ?? 0 : 0;
+  state.coins += bonus;
+  state.session = null;
+  return { seconds: session.banked, coins: Math.floor(session.banked / 60) + bonus, bonus, reached };
+}
+
+// De chat mag niet afleiden: één bericht per vijf minuten. De database bewaakt dit ook.
+export const CHAT_GAP = 300_000;
+export const chatWait = (last, now) => Math.max(0, Math.ceil((last + CHAT_GAP - now) / 1000));
+
+// Welke ruimtes open zijn. Zet 'cafe' of 'bib' erbij als de klas met twaalf stoelen te klein wordt.
+export const OPEN = ['klas'];
+
+// --- Voortgang ---
+const DAY_MIN = 600; // vanaf tien minuten telt een dag mee voor je reeks
+function dayBefore(now, back) {
+  const d = new Date(now);
+  d.setHours(12, 0, 0, 0);
+  d.setDate(d.getDate() - back);
+  return d.getTime();
+}
+// Dagen op rij. Vandaag mag nog leeg zijn, dan loopt de reeks van gisteren nog.
+export function streak(days, now) {
+  const counts = (back) => (days[dayKey(dayBefore(now, back))] ?? 0) >= DAY_MIN;
+  let n = 0;
+  for (let back = counts(0) ? 0 : 1; counts(back); back++) n += 1;
+  return n;
+}
+export const lastWeek = (days, now) => Array.from({ length: 7 }, (_, n) => {
+  const at = dayBefore(now, 6 - n);
+  return { name: ['zo', 'ma', 'di', 'wo', 'do', 'vr', 'za'][new Date(at).getDay()], seconds: days[dayKey(at)] ?? 0, today: n === 6 };
+});
+export const REST = { 25: 5, 50: 10, 90: 20 }; // minuten pauze na een gehaald doel
+export const DAY_BONUS = 15;
+const HOUR = 3600;
+const most = (days) => Math.max(0, ...Object.values(days));
+const count = (owned, test) => Object.entries(owned).reduce((sum, [id, n]) => sum + (test(id) ? n : 0), 0);
+export const MEDALS = [
+  ['start', 'Eerste minuut', 'Studeer 1 minuut', 10, (s) => s.total >= 60],
+  ['uur', 'Op dreef', 'Studeer 1 uur in totaal', 20, (s) => s.total >= HOUR],
+  ['tien', 'Doorzetter', 'Studeer 10 uur in totaal', 100, (s) => s.total >= 10 * HOUR],
+  ['vijftig', 'Boekenwurm', 'Studeer 50 uur in totaal', 300, (s) => s.total >= 50 * HOUR],
+  ['honderd', 'Professor', 'Studeer 100 uur in totaal', 600, (s) => s.total >= 100 * HOUR],
+  ['reeks3', 'Drie op rij', 'Studeer 3 dagen op rij', 30, (s, now) => streak(s.days, now) >= 3],
+  ['reeks7', 'Volle week', 'Studeer 7 dagen op rij', 100, (s, now) => streak(s.days, now) >= 7],
+  ['reeks30', 'Onstopbaar', 'Studeer 30 dagen op rij', 500, (s, now) => streak(s.days, now) >= 30],
+  ['dag4', 'Marathon', 'Studeer 4 uur op één dag', 80, (s) => most(s.days) >= 4 * HOUR],
+  ['vroeg', 'Vroege vogel', 'Studeer voor 8 uur', 40, (s) => Boolean(s.early)],
+  ['vakken', 'Alleskunner', 'Studeer 3 verschillende vakken', 30, (s) => Object.keys(s.subjects).filter((name) => name !== 'Zonder vak').length >= 3],
+  ['stijl', 'Stijlicoon', 'Koop 5 kledingstukken', 60, (s) => count(s.owned, (id) => /^(top|hat|eyes)-/.test(id)) >= 5],
+  ['huis', 'Binnenhuisarchitect', 'Heb 8 meubels', 80, (s) => count(s.owned, (id) => id.startsWith('huis-')) >= 8],
+  ['moed', 'Supporter', 'Moedig 10 keer iemand aan', 40, (s) => s.cheered >= 10],
+].map(([id, name, how, coins, test]) => ({ id, name, how, coins, test }));
+
+// Geeft wat er nieuw verdiend is, en betaalt het meteen uit.
+export function rewards(state, now) {
+  const found = MEDALS.filter(({ id, test }) => !state.medals[id] && test(state, now));
+  for (const { id, coins } of found) { state.medals[id] = dayKey(now); state.coins += coins; }
+  const day = dayKey(now), goal = (state.days[day] ?? 0) >= state.dayGoal * 60 && state.goalPaid !== day;
+  if (goal) { state.goalPaid = day; state.coins += DAY_BONUS; }
+  return { medals: found, goal };
+}
+
+// Hoe lang iemand studeerde, met de lopende sessie erbij.
+export const isHere = (person, now) => Boolean(person.on) && now - person.seen < STALE;
+export function sessionTime(on, now) {
+  return elapsed({ goal: on.goal ?? 0, done: on.done ?? 0, since: on.pause ? null : on.since }, now);
+}
+export function timeOf(person, span, now) {
+  const live = isHere(person, now) ? Math.max(0, sessionTime(person.on, now) - (person.on.banked ?? 0)) : 0;
+  if (span === 'total') return (person.total || 0) + live;
+  const key = span === 'day' ? dayKey(now) : weekKey(now);
+  return (person[span]?.k === key ? person[span].s : 0) + live;
+}
+export const ranking = (people, span, now) => people
+  .map((person) => ({ person, seconds: timeOf(person, span, now) }))
+  .sort((a, b) => b.seconds - a.seconds || a.person.name.localeCompare(b.person.name));
+
+export function clock(seconds) {
+  const h = Math.floor(seconds / 3600), m = Math.floor(seconds / 60) % 60, s = Math.floor(seconds) % 60;
+  return h ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+export function spoken(seconds) {
+  const h = Math.floor(seconds / 3600), m = Math.floor(seconds / 60) % 60;
+  return h ? `${h} u${m ? ` ${pad(m)}` : ''}` : `${m} min`;
+}
+
+// Iedereen krijgt een eigen stoel, voor elke kijker dezelfde. Wie er al zat, blijft zitten.
+export function seatPeople(ids, count, before = new Map()) {
+  const seats = new Map(), taken = new Set();
+  for (const id of ids) if (before.has(id)) { seats.set(id, before.get(id)); taken.add(before.get(id)); }
+  for (const id of [...ids].sort()) {
+    if (seats.has(id) || taken.size >= count) continue;
+    let seat = hash(id) % count;
+    while (taken.has(seat)) seat = (seat + 1) % count;
+    seats.set(id, seat);
+    taken.add(seat);
+  }
+  return seats;
+}
+export function hash(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  h ^= h >>> 15; h = Math.imul(h, 2246822507); h ^= h >>> 13;
+  return h >>> 0;
+}

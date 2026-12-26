@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>Studeerklas</title>
+<meta name="claude:search" content="Studeerspel in 3D: je maakt een mannetje, start een studietimer en zit samen in een klas terwijl een camera iedereen filmt. Met studietijd verdien je munten voor kleren, emotes en meubels voor je eigen huis. Er zijn medailles, een dagdoel en een ranglijst. Lijkt op een study-with-me kamer met pomodorotimer.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b2559">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Studeerklas">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gabarito:wght@400..800&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app" data-view="laden">
+  <section id="stage" aria-label="Beeld van de camera">
+    <canvas id="canvas"></canvas>
+    <div id="tags" aria-hidden="true"></div>
+    <header id="top"></header>
+    <div id="lower"></div>
+  </section>
+  <main id="panel"><p class="wait">De klas gaat open…</p></main>
+  <nav id="nav" aria-label="Onderdelen"></nav>
+</div>
+<dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+<div id="toast" role="status"></div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
