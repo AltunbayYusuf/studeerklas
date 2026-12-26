@@ -90,7 +90,6 @@ input:focus-visible { border-color: var(--blue); outline: 0; }
 .list b { display: block; font-weight: 700; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list small { font-size: 14px; color: var(--mute); display: block; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list .time { font-weight: 700; font-variant-numeric: tabular-nums; }
-.bot { font-size: 13px; font-weight: 600; background: var(--soft); color: var(--mute); border-radius: 5px; padding: 1px 6px; margin-left: 6px; }
 .rank button { grid-template-columns: 26px 40px minmax(0, 1fr) auto; }
 .rank .place { font-weight: 700; font-size: 18px; text-align: center; font-variant-numeric: tabular-nums; }
 .bar { height: 8px; border-radius: 4px; background: var(--soft); margin-top: 5px; display: block; overflow: hidden; }

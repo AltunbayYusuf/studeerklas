@@ -18,8 +18,8 @@ const MAX_FREE = 4 * 3600; // wie vergeet te stoppen, krijgt hoogstens vier uur
 export const STALE = 210_000; // zo lang mag iemand niets van zich laten horen
 const limit = (session) => (session.goal ? session.goal * 60 : MAX_FREE);
 
-export function start({ room, goal, how, subject }, now) {
-  return { room, goal, how, subject, since: now, done: 0, banked: 0 };
+export function start({ room, goal, how, subject, seat }, now) {
+  return { room, goal, how, subject, seat, since: now, done: 0, banked: 0 };
 }
 export function elapsed(session, now) {
   const running = session.since === null ? 0 : Math.max(0, (now - session.since) / 1000);
@@ -94,6 +94,7 @@ export const DAY_BONUS = 15;
 const HOUR = 3600;
 const most = (days) => Math.max(0, ...Object.values(days));
 const count = (owned, test) => Object.entries(owned).reduce((sum, [id, n]) => sum + (test(id) ? n : 0), 0);
+// Munten verdien je alleen met studeren. De medailles voor iets anders zijn voor de eer.
 export const MEDALS = [
   ['start', 'Eerste minuut', 'Studeer 1 minuut', 10, (s) => s.total >= 60],
   ['uur', 'Op dreef', 'Studeer 1 uur in totaal', 20, (s) => s.total >= HOUR],
@@ -106,9 +107,9 @@ export const MEDALS = [
   ['dag4', 'Marathon', 'Studeer 4 uur op één dag', 80, (s) => most(s.days) >= 4 * HOUR],
   ['vroeg', 'Vroege vogel', 'Studeer voor 8 uur', 40, (s) => Boolean(s.early)],
   ['vakken', 'Alleskunner', 'Studeer 3 verschillende vakken', 30, (s) => Object.keys(s.subjects).filter((name) => name !== 'Zonder vak').length >= 3],
-  ['stijl', 'Stijlicoon', 'Koop 5 kledingstukken', 60, (s) => count(s.owned, (id) => /^(top|hat|eyes)-/.test(id)) >= 5],
-  ['huis', 'Binnenhuisarchitect', 'Heb 8 meubels', 80, (s) => count(s.owned, (id) => id.startsWith('huis-')) >= 8],
-  ['moed', 'Supporter', 'Moedig 10 keer iemand aan', 40, (s) => s.cheered >= 10],
+  ['stijl', 'Stijlicoon', 'Koop 5 kledingstukken', 0, (s) => count(s.owned, (id) => /^(top|hat|eyes)-/.test(id)) >= 5],
+  ['huis', 'Binnenhuisarchitect', 'Heb 8 meubels', 0, (s) => count(s.owned, (id) => id.startsWith('huis-')) >= 8],
+  ['moed', 'Supporter', 'Moedig 10 keer iemand aan', 0, (s) => s.cheered >= 10],
 ].map(([id, name, how, coins, test]) => ({ id, name, how, coins, test }));
 
 // Geeft wat er nieuw verdiend is, en betaalt het meteen uit.
@@ -144,18 +145,17 @@ export function spoken(seconds) {
   return h ? `${h} u${m ? ` ${pad(m)}` : ''}` : `${m} min`;
 }
 
-// Iedereen krijgt een eigen stoel, voor elke kijker dezelfde. Wie er al zat, blijft zitten.
-export function seatPeople(ids, count, before = new Map()) {
-  const seats = new Map(), taken = new Set();
-  for (const id of ids) if (before.has(id)) { seats.set(id, before.get(id)); taken.add(before.get(id)); }
-  for (const id of [...ids].sort()) {
-    if (seats.has(id) || taken.size >= count) continue;
-    let seat = hash(id) % count;
-    while (taken.has(seat)) seat = (seat + 1) % count;
-    seats.set(id, seat);
-    taken.add(seat);
-  }
+// Iedereen zit op de stoel die hij koos. Kiezen twee mensen dezelfde, dan schuift er één op, bij elke kijker dezelfde.
+export function seatPeople(people, count) {
+  const seats = new Map(), taken = new Set(), order = [...people].sort((a, b) => (a.id < b.id ? -1 : 1));
+  const give = (id, seat) => { seats.set(id, seat); taken.add(seat); };
+  for (const { id, seat } of order) if (Number.isInteger(seat) && seat >= 0 && seat < count && !taken.has(seat)) give(id, seat);
+  for (const { id } of order) if (!seats.has(id) && taken.size < count) give(id, freeSeat(taken, count, hash(id) % count));
   return seats;
+}
+export function freeSeat(taken, count, wish = 0) {
+  for (let n = 0; n < count; n++) if (!taken.has((wish + n) % count)) return (wish + n) % count;
+  return undefined;
 }
 export function hash(text) {
   let h = 2166136261;

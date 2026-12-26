@@ -12,7 +12,8 @@ const server = http.createServer((request, response) => {
   const file = path.join(root, request.url.split('?')[0].replace(/\/$/, '/index.html'));
   if (!fs.existsSync(file)) { response.statusCode = 404; return response.end(); }
   response.setHeader('content-type', TYPES[path.extname(file)] ?? 'application/octet-stream');
-  if (file.endsWith('config.js')) return response.end('export const firebaseConfig = null; export const emulator = false;'); // met bots, zonder Firebase
+  if (file.endsWith('config.js')) return response.end('export const firebaseConfig = null; export const emulator = false;');
+  if (file.endsWith('main.js')) return response.end(`${fs.readFileSync(file)}\nglobalThis.stage = stage;`); // om op een stoel te kunnen tikken
   response.end(fs.readFileSync(file));
 }).listen(4101);
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
@@ -22,6 +23,9 @@ const errors = [];
 page.on('pageerror', (error) => errors.push(error.message));
 page.on('console', (entry) => { if (entry.type() === 'error' && !/ERR_|Failed to load/.test(entry.text())) errors.push(entry.text()); });
 const snap = async (name) => { await page.waitForTimeout(400); if (out) await page.screenshot({ path: `${out}/${name}.png` }); };
+// Waar een stoel op het scherm staat.
+const chair = (page, n) => page.evaluate((seat) => { const { x, z } = stage.room.seats[seat], p = stage.camera.position.clone().set(x, 0.9, z).project(stage.camera); return [(p.x + 1) / 2 * stage.w, (1 - p.y) / 2 * stage.h]; }, n);
+async function sit(page, n) { const [x, y] = await chair(page, n); await page.locator('#canvas').click({ position: { x, y } }); }
 const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('studeerklas')));
 await page.clock.install({ time: new Date('2026-12-28T15:10:00') });
 await page.goto('http://localhost:4101/');
@@ -30,13 +34,22 @@ await page.fill('#name', 'Yusuf');
 await page.getByRole('button', { name: 'Krullen' }).click();
 await snap('1-mannetje');
 await page.click('#ready');
-await page.waitForSelector('#here li');
+await page.getByText('Hier is nog niemand').waitFor();
+assert.equal((await saved()).coins, 0);
 await snap('2-klas');
 await page.fill('#subject', 'Wiskunde');
-await page.click('#start');
+await sit(page, 6);
+await page.waitForSelector('#pause');
+assert.equal((await saved()).session.seat, 6);
+await page.waitForFunction(() => stage.people.get('ik').at.walking);
+assert.equal(await page.evaluate(() => stage.arrows.some(({ visible }) => visible)), false);
+await page.waitForFunction(() => stage.people.get('ik').at.sit === 1);
 await snap('3-studeren');
+await sit(page, 1); // van plaats wisselen
+await page.waitForFunction(() => stage.people.get('ik').at.walking);
+assert.equal((await saved()).session.seat, 1);
 await page.clock.fastForward(5 * 60_000);
-await page.waitForFunction(() => JSON.parse(localStorage.getItem('studeerklas')).coins === 115);
+await page.waitForFunction(() => JSON.parse(localStorage.getItem('studeerklas')).coins === 15);
 await page.getByRole('button', { name: 'Emotes' }).click();
 await page.getByRole('button', { name: 'Zwaaien' }).click();
 await snap('4-emote');
@@ -61,15 +74,16 @@ await page.click('#pause');
 await page.clock.fastForward(20 * 60_000 + 2000);
 await page.getByText('Doel gehaald!').waitFor();
 await snap('5-klaar');
-assert.equal((await saved()).coins, 140);
+assert.equal((await saved()).coins, 40);
 assert.equal((await saved()).total, 1500);
 await page.getByRole('button', { name: '5 min pauze' }).click();
 await page.waitForSelector('#rest');
 await snap('5b-pauze');
 await page.clock.fastForward(5 * 60_000 + 1000);
 await page.waitForSelector('#rest', { state: 'detached' });
-await page.locator('.cheer').first().click();
-assert.equal((await saved()).cheered, 1);
+await page.evaluate(() => { const state = JSON.parse(localStorage.getItem('studeerklas')); state.coins += 100; localStorage.setItem('studeerklas', JSON.stringify(state)); }); // genoeg om te kopen
+await page.reload();
+await page.waitForSelector('#start');
 await page.getByRole('button', { name: 'Voortgang' }).click();
 await snap('5c-voortgang');
 await page.locator('#panel').evaluate((panel) => panel.scrollTo(0, 520));
@@ -92,10 +106,8 @@ await page.getByRole('button', { name: 'Draai' }).click();
 await page.getByRole('button', { name: 'Klaar' }).click();
 await page.getByRole('button', { name: 'Ranglijst' }).click();
 await snap('8-ranglijst');
-await page.locator('#rank li button').first().click();
-await snap('9-bezoek');
 await page.getByRole('button', { name: 'Studeren' }).click();
-await page.waitForSelector('#here li');
+await page.waitForSelector('#here-title');
 assert.equal(await page.locator('.rooms').count(), 0);
 await page.reload();
 await page.waitForSelector('#start');

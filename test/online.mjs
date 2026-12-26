@@ -11,11 +11,15 @@ const server = http.createServer((request, response) => {
   const file = path.join(root, request.url.split('?')[0].replace(/\/$/, '/index.html'));
   response.setHeader('content-type', TYPES[path.extname(file)] ?? 'application/octet-stream');
   if (file.endsWith('config.js')) return response.end("export const emulator = true; export const firebaseConfig = { apiKey: 'x', authDomain: 'demo-studeer.firebaseapp.com', databaseURL: 'http://127.0.0.1:9000?ns=demo-studeer-default-rtdb', projectId: 'demo-studeer', appId: 'x' };");
+  if (file.endsWith('main.js')) return response.end(`${fs.readFileSync(file)}\nglobalThis.stage = stage;`); // om op een stoel te kunnen tikken
   if (!fs.existsSync(file)) { response.statusCode = 404; return response.end(); }
   response.end(fs.readFileSync(file));
 }).listen(4102);
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const errors = [];
+// Waar een stoel op het scherm staat.
+const chair = (page, n) => page.evaluate((seat) => { const { x, z } = stage.room.seats[seat], p = stage.camera.position.clone().set(x, 0.9, z).project(stage.camera); return [(p.x + 1) / 2 * stage.w, (1 - p.y) / 2 * stage.h]; }, n);
+async function sit(page, n) { const [x, y] = await chair(page, n); await page.locator('#canvas').click({ position: { x, y } }); }
 async function join(name, url = 'http://localhost:4102/') {
   const context = await browser.newContext({ viewport: { width: 390, height: 760 }, hasTouch: true, isMobile: true });
   await context.route('https://www.gstatic.com/firebasejs/**', (route) => route.fulfill({ contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' }, body: fs.readFileSync(path.join(sdk, path.basename(route.request().url()))) }));
@@ -41,9 +45,14 @@ const b = await join('Bilal', `http://localhost:4102/#${code}`);
 await a.getByText('Bilal').waitFor();
 await a.getByRole('button', { name: 'Studeren', exact: true }).click();
 await b.getByRole('button', { name: 'Studeren', exact: true }).click();
-await b.click('#start');
+await sit(b, 5);
 await a.locator('#here').getByText('Bilal').waitFor();
+await a.waitForFunction(() => [...stage.people.values()].some(({ person, at }) => person.name === 'Bilal' && at.walking)); // Anna ziet Bilal binnenlopen
 await a.click('#start');
+await a.waitForSelector('#pause');
+assert.equal(await a.evaluate(() => [...stage.people.values()].find(({ person }) => person.name === 'Bilal').number), 5);
+await a.waitForFunction(() => stage.people.size === 2 && [...stage.people.values()].every(({ at }) => at.sit === 1));
+assert.equal(new Set(await a.evaluate(() => [...stage.seats.values()])).size, 2);
 await b.locator('#here').getByText('Anna').waitFor();
 await b.getByRole('button', { name: 'Emotes' }).click();
 await b.getByRole('button', { name: 'Zwaaien' }).click();
@@ -82,6 +91,7 @@ assert.equal(await call(`people/${code}/${anna.localId}`, bilal, own), 401);
 assert.equal(await call(`people/${code}/${anna.localId}`, anna, own), 200);
 assert.equal(await call(`people/${code}/${anna.localId}`, anna, { ...own, name: 'x'.repeat(17) }), 401);
 assert.equal(await call(`people/${code}/${anna.localId}`, anna, { ...own, extra: 1 }), 401);
+assert.equal(await call(`people/${code}/${anna.localId}`, anna, { ...own, on: { ...own.on, seat: 12 } }), 401);
 assert.equal(await call(`people/AAAAAA/${anna.localId}`, anna, own), 401);
 assert.equal(await call(`classes/${code}`, bilal, { name: 'x', owner: bilal.localId }), 401);
 assert.equal(await call('classes', anna), 401);
@@ -104,13 +114,21 @@ assert.equal(await chat(bilal, say(bilal, 'm3')), 401); // stuurde net al iets i
 assert.equal(await call(`chat/${code}/last/${anna.localId}`, anna, null), 401);
 assert.equal(await call(`chat/${code}/messages/m1`, bilal, null), 401);
 
+// Op bezoek bij een klasgenoot.
+await a.click('#stop');
+await a.locator('#dialog').getByRole('button', { name: 'Stop', exact: true }).click();
+await a.getByRole('button', { name: 'Ranglijst' }).click();
+await a.locator('#rank').getByText('Bilal').click();
+await a.getByText('Bij Bilal thuis').waitFor();
+await a.getByRole('button', { name: 'Studeren', exact: true }).click();
+
 // Zonder internet opent de app met wat hier bewaard is.
 await a.evaluate(() => navigator.serviceWorker.ready);
 await a.context().unroute('https://www.gstatic.com/firebasejs/**');
 await a.context().setOffline(true);
 await a.reload();
 await a.getByText('Geen internet').waitFor();
-await a.waitForSelector('#here');
+await a.waitForSelector('#start');
 await a.context().setOffline(false);
 errors.splice(0, errors.length, ...errors.filter((text) => !/dynamically imported|ERR_/.test(text)));
 

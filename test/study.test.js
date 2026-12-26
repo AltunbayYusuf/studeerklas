@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as s from '../src/study.js';
 import * as i from '../src/items.js';
-import { botsAt } from '../src/bots.js';
+import { route, walkAt, length, SPEED, SIT } from '../src/walk.js';
 
 const T = new Date(2026, 11, 23, 15, 0).getTime(), MIN = 60_000;
 const fresh = (goal = 25) => ({ coins: 0, total: 0, days: {}, subjects: {}, owned: {}, medals: {}, cheered: 0, dayGoal: 60, session: s.start({ room: 'klas', goal, how: 'lezen', subject: '' }, T) });
@@ -43,6 +43,11 @@ test('de ranglijst telt een lopende sessie één keer', () => {
   assert.equal(s.timeOf(p, 'total', T + 3 * MIN), 180);
   assert.equal(s.timeOf(p, 'total', T + 60 * MIN), 120);
 });
+test('munten komen alleen van studeren', () => {
+  const state = { ...fresh(), session: null, cheered: 10, owned: { 'huis-bed': 9, 'top-jas': 1, 'hat-pet': 4 } };
+  assert.deepEqual(s.rewards(state, T).medals.map(({ id }) => id), ['stijl', 'huis', 'moed']);
+  assert.equal(state.coins, 0);
+});
 test('een reeks telt dagen vanaf tien minuten, en vandaag mag nog leeg zijn', () => {
   const day = (back) => s.dayKey(T - back * 24 * 60 * MIN);
   const days = { [day(1)]: 700, [day(2)]: 600, [day(3)]: 599, [day(4)]: 900 };
@@ -66,13 +71,31 @@ test('na een bericht is de chat vijf minuten dicht', () => {
   assert.equal(s.chatWait(T, T + 1000), 299);
   assert.equal(s.chatWait(T, T + s.CHAT_GAP), 0);
 });
-test('stoelen zijn uniek en wie zit blijft zitten', () => {
-  const ids = [...'abcdefghijkl'];
-  const seats = s.seatPeople(ids, 12);
-  assert.equal(new Set(seats.values()).size, 12);
-  const next = s.seatPeople(['c', 'z', 'a'], 12, seats);
-  assert.equal(next.get('c'), seats.get('c'));
-  assert.equal(s.seatPeople([...ids, 'm'], 12).size, 12);
+test('je zit op de stoel die je koos, en bij een botsing ziet iedereen hetzelfde', () => {
+  const people = [...'abcdefghijkl'].map((id) => ({ id }));
+  assert.equal(new Set(s.seatPeople(people, 12).values()).size, 12);
+  assert.equal(s.seatPeople([...people, { id: 'm' }], 12).size, 12);
+  const both = [{ id: 'b', seat: 4 }, { id: 'a', seat: 4 }, { id: 'c', seat: 99 }];
+  const seats = s.seatPeople(both, 12);
+  assert.equal(seats.get('a'), 4);
+  assert.equal(new Set(seats.values()).size, 3);
+  assert.deepEqual([...s.seatPeople(both.reverse(), 12)].sort(), [...seats].sort());
+  assert.equal(s.freeSeat(new Set([3, 4]), 5, 3), 0);
+  assert.equal(s.freeSeat(new Set([0, 1]), 2), undefined);
+});
+test('je loopt van de deur naar elke stoel zonder door een tafel te gaan', () => {
+  const seats = [-1.3, 0.85, 3.0].flatMap((z) => [-3.2, -1.1, 1.0, 3.1].map((x) => ({ x, z, ry: Math.PI })));
+  const door = { x: -4.25, z: 5.56, lane: 3.95, door: true };
+  for (const seat of seats) for (const from of [door, ...seats.filter((other) => other !== seat)]) {
+    const path = route(from, seat), time = length(path) / SPEED;
+    for (let t = from.door ? 0 : 0.6; t < time; t += 0.05) {
+      const at = walkAt(path, seat, t);
+      for (const { x, z } of seats) assert.ok(Math.abs(at.x - x) > 0.6 || Math.abs(at.z - (z - 0.57)) > 0.33, `tafel op ${x},${z}`);
+    }
+    const end = walkAt(path, seat, time + SIT);
+    assert.ok(Math.hypot(end.x - seat.x, end.z - seat.z) < 1e-6 && end.sit === 1);
+    assert.ok(time < 8);
+  }
 });
 test('meubels passen binnen de muren en niet op elkaar', () => {
   const bed = { id: 'huis-bed', x: 0, z: 0, r: 0 };
@@ -84,7 +107,4 @@ test('meubels passen binnen de muren en niet op elkaar', () => {
 test('rommel van een ander wordt opgeschoond', () => {
   assert.deepEqual(i.cleanLook({ skin: 99, hat: '<b>', hair: 'hat-pet' }), i.START_LOOK);
   assert.deepEqual(i.cleanHome({ items: [{ id: 'x' }, { id: 'huis-bed', x: 0.5, z: 0 }] }).items, []);
-});
-test('bots hebben geldige kleren', () => {
-  for (const bot of botsAt(T)) assert.deepEqual(i.cleanLook(bot.look), bot.look);
 });

@@ -109,13 +109,14 @@ export class Avatar {
     });
   }
 
-  // how: wat het mannetje doet. seat: hoogte van de stoel, of 0 als het staat. emote: { id, t } met t in seconden.
-  pose(t, { how = 'staan', seat = 0, emote = null, paused = false } = {}) {
+  // how: wat het mannetje doet. seat: hoogte van de stoel, of 0 als het staat. sit: van 0 (staat) tot 1 (zit). walk: loopt. emote: { id, t } met t in seconden.
+  pose(t, { how = 'staan', seat = 0, sit = seat ? 1 : 0, walk = false, emote = null, paused = false } = {}) {
     const [l, r] = this.arms, [legL, legR] = this.legs;
     const breath = Math.sin(t * 1.9) * 0.012;
-    const p = { y: seat ? seat + 0.09 : 0.62, x: 0, lean: 0, turn: 0, roll: 0, head: [0.03, Math.sin(t * 0.37) * 0.18, 0], l: [0.05, -0.1, -0.12], r: [0.05, 0.1, -0.12], legs: seat ? [-1.5, 1.5] : [0, 0], spread: 0 };
-    if (seat && !paused) study(p, t, how);
-    if (paused) Object.assign(p, { lean: -0.12, head: [-0.08, Math.sin(t * 0.5) * 0.5, 0], l: [-0.5, -0.05, -0.55], r: [-0.5, 0.05, -0.55] });
+    const p = { y: 0.62 + (seat + 0.09 - 0.62) * sit, x: 0, lean: 0, turn: 0, roll: 0, head: [0.03, Math.sin(t * 0.37) * 0.18, 0], l: [0.05, -0.1, -0.12], r: [0.05, 0.1, -0.12], legs: [-1.5 * sit, 1.5 * sit], spread: 0, swing: 0, bend: 0 };
+    if (walk) stride(p, t);
+    if (sit === 1 && !paused) study(p, t, how);
+    if (paused && sit === 1) Object.assign(p, { lean: -0.12, head: [-0.08, Math.sin(t * 0.5) * 0.5, 0], l: [-0.5, -0.05, -0.55], r: [-0.5, 0.05, -0.55] });
     if (emote) EMOTES[emote.id]?.(p, emote.t, Boolean(seat));
     this.hips.position.set(p.x, p.y, 0);
     this.hips.rotation.set(0, p.turn, p.roll);
@@ -126,14 +127,22 @@ export class Avatar {
     r.upper.rotation.set(p.r[0], 0, p.r[1]); r.fore.rotation.set(p.r[2], 0, p.rf ?? 0);
     for (const [leg, s] of [[legL, -1], [legR, 1]]) {
       const lift = s < 0 ? p.liftL ?? 0 : p.liftR ?? 0;
-      leg.upper.rotation.set(p.legs[0] - lift, 0, s * p.spread);
-      leg.shin.rotation.x = p.legs[1] + lift * 1.4;
+      leg.upper.rotation.set(p.legs[0] - lift - s * p.swing, 0, s * p.spread);
+      leg.shin.rotation.x = p.legs[1] + lift * 1.4 + Math.max(0, s * p.bend);
     }
     const blink = p.closed || (t * 0.29) % 1 < 0.035;
     this.eyes.scale.y = blink ? 0.12 : 1;
   }
 }
 
+function stride(p, t) {
+  const swing = Math.sin(t * 9), pass = Math.cos(t * 9);
+  p.swing = swing * 0.6; p.bend = pass * 0.8;
+  p.y += Math.abs(pass) * 0.035;
+  p.lean = 0.05;
+  p.head = [0, 0, 0];
+  p.l = [-swing * 0.6, -0.1, -0.35]; p.r = [swing * 0.6, 0.1, -0.35];
+}
 function study(p, t, how) {
   const beat = Math.floor(t / 11) % 4, inside = t % 11;
   p.lean = 0.12;

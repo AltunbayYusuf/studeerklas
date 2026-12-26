@@ -3,7 +3,6 @@ import { Stage, picture } from './stage.js';
 import { ROOMS } from './rooms.js';
 import * as study from './study.js';
 import * as net from './net.js';
-import { botsAt } from './bots.js';
 import { item, ofKind, fits, firstPlace, cleanLook, cleanHome, SKINS, HAIR_COLORS, COLORS, WALLS, FLOORS, START_LOOK, START_HOME } from './items.js';
 
 const $ = (id) => document.getElementById(id);
@@ -24,12 +23,13 @@ function h(tag, props = {}, ...kids) {
 
 // --- Bewaren ---
 const KEY = 'studeerklas';
-const fresh = () => ({ v: 1, at: 0, name: '', look: structuredClone(START_LOOK), home: structuredClone(START_HOME), owned: { 'huis-bed': 1, 'huis-plant': 1 }, coins: 100, total: 0, day: null, week: null, session: null, room: 'klas', goal: 25, how: 'schrijven', subject: '', strict: matchMedia('(pointer: coarse)').matches, bots: true, group: null, days: {}, subjects: {}, medals: {}, cheered: 0, early: false, dayGoal: 60, goalPaid: '', rest: null, chatAt: 0 });
+const fresh = () => ({ v: 1, at: 0, name: '', look: structuredClone(START_LOOK), home: structuredClone(START_HOME), owned: { 'huis-bed': 1, 'huis-plant': 1 }, coins: 0, earned: true, total: 0, day: null, week: null, session: null, room: 'klas', goal: 25, how: 'schrijven', subject: '', strict: matchMedia('(pointer: coarse)').matches, seat: null, group: null, days: {}, subjects: {}, medals: {}, cheered: 0, early: false, dayGoal: 60, goalPaid: '', rest: null, chatAt: 0 });
 function read(text) {
   try {
     const found = JSON.parse(text);
     if (found?.v !== 1) return null;
     const known = { ...fresh(), ...found, look: cleanLook(found.look), home: cleanHome(found.home) };
+    if (!found.earned) { known.earned = true; known.coins = Math.max(0, known.coins - 100); } // het startgeld van vroeger
     for (const place of [known, known.session]) if (place && !study.OPEN.includes(place.room)) place.room = study.OPEN[0];
     return known;
   } catch { return null; }
@@ -46,18 +46,15 @@ function save() {
 
 // --- Wie is er ---
 let others = [], myEmote = null, view = 'laden', visiting = null;
-const botEmotes = new Map();
 const myId = () => net.uid ?? 'ik';
 const card = () => ({
   name: state.name, look: state.look, home: state.home, total: state.total, seen: net.now(),
   ...(state.day && { day: state.day }), ...(state.week && { week: state.week }), ...(myEmote && { emote: myEmote }),
   ...(state.session && { on: { ...pickSession(state.session), pause: state.session.since === null } }),
 });
-const pickSession = ({ room, goal, how, subject, since, done, banked }) => ({ room, goal, how, subject, since: since ?? 0, done, banked });
+const pickSession = ({ room, goal, how, subject, seat, since, done, banked }) => ({ room, goal, how, subject, seat, since: since ?? 0, done, banked });
 function everyone() {
-  const list = [{ ...card(), id: myId(), me: true }, ...others.filter(({ id }) => id !== myId())];
-  if (state.bots) list.push(...botsAt(net.now()).map((bot) => ({ ...bot, emote: botEmotes.get(bot.id) })));
-  return list;
+  return [{ ...card(), id: myId(), me: true }, ...others.filter(({ id }) => id !== myId())];
 }
 const inRoom = (room) => everyone().filter((person) => study.isHere(person, net.now()) && person.on.room === room);
 const announce = () => { if (state.group && net.uid) net.publish(card()); };
@@ -152,8 +149,10 @@ function tick() {
   if (view === 'klas') {
     const here = inRoom(state.room);
     stage.showRoom(state.room);
-    stage.setPeople(here.map((person) => ({ id: person.id, look: person.look, how: person.on.how, paused: person.on.pause, emote: person.emote, name: person.name, me: person.me, time: person.on.pause ? 'pauze' : study.clock(study.sessionTime(person.on, now)) })));
-    const all = everyone(), sum = all.filter((p) => !p.bot).reduce((total, person) => total + study.timeOf(person, 'day', now), 0);
+    stage.setPeople(here.map((person) => ({ id: person.id, look: person.look, how: person.on.how, paused: person.on.pause, emote: person.emote, name: person.name, me: person.me, time: person.on.pause ? 'pauze' : study.clock(study.sessionTime(person.on, now)), seat: person.on.seat, arrived: arrived(person.on, now) })), !state.session);
+    const mine = stage.seats.get(myId()); // koos iemand op hetzelfde moment jouw stoel, dan schuif jij misschien op
+    if (state.session && mine !== undefined && mine !== state.session.seat) { state.session.seat = mine; save(); announce(); }
+    const all = everyone(), sum = all.reduce((total, person) => total + study.timeOf(person, 'day', now), 0);
     const lines = study.ranking(all, 'week', now).filter(({ seconds }) => seconds).slice(0, 3).map(({ person, seconds }) => [person.name, study.spoken(seconds)]);
     const text = JSON.stringify([state.room, lines, Math.floor(sum / 60)]);
     if (text !== stage.boardText || stage.boardRoom !== stage.room) { stage.boardText = text; stage.boardRoom = stage.room; stage.room.write(`Vandaag samen: ${study.spoken(sum)}`, lines); }
@@ -171,15 +170,10 @@ function tick() {
 }
 setInterval(() => {
   ticks += 1;
-  if (ticks % 23 === 0 && state.bots) {
-    const pool = botsAt(net.now()).filter(({ on }) => on?.room === state.room);
-    const bot = pool[Math.floor(Math.random() * pool.length)];
-    if (bot) botEmotes.set(bot.id, { id: ['zwaai', 'denk', 'juich', 'dans', 'slaap'][ticks % 5], at: net.now() });
-  }
   tick();
 }, 1000);
 
-const line = (person, extra, small, onclick) => h('button', { onclick }, extra, face(person), h('span', {}, h('b', {}, person.me ? `${person.name} (jij)` : person.name, person.bot && h('span', { class: 'bot' }, 'bot')), small), h('span', { class: 'time', 'data-time': person.id }));
+const line = (person, extra, small, onclick) => h('button', { onclick }, extra, face(person), h('span', {}, h('b', {}, person.me ? `${person.name} (jij)` : person.name), small), h('span', { class: 'time', 'data-time': person.id }));
 function showHere(here, now) {
   const list = $('here');
   if (!list) return;
@@ -209,8 +203,7 @@ async function cheer(person) {
   const now = net.now();
   if (now - (cheeredAt.get(person.id) ?? 0) < 60_000) return toast(`Je moedigde ${person.name} net al aan.`);
   cheeredAt.set(person.id, now);
-  if (person.bot) botEmotes.set(person.id, { id: 'juich', at: now });
-  else try { await net.cheer(person.id); } catch (error) { cheeredAt.delete(person.id); return toast(net.message(error)); }
+  try { await net.cheer(person.id); } catch (error) { cheeredAt.delete(person.id); return toast(net.message(error)); }
   state.cheered += 1;
   toast(`Je moedigt ${person.name} aan.`);
   celebrate(study.rewards(state, now));
@@ -227,7 +220,7 @@ function celebrate({ medals, goal }) {
   chime();
   document.querySelector('.coins')?.replaceChildren(...coins(state.coins));
 }
-const prizes = ({ medals, goal }) => [goal && `Dagdoel gehaald, ${study.DAY_BONUS} munten extra.`, ...medals.map(({ name, coins }) => `Medaille: ${name}, ${coins} munten.`)].filter(Boolean);
+const prizes = ({ medals, goal }) => [goal && `Dagdoel gehaald, ${study.DAY_BONUS} munten extra.`, ...medals.map(({ name, coins }) => coins ? `Medaille: ${name}, ${coins} munten.` : `Medaille: ${name}.`)].filter(Boolean);
 
 // --- Chat ---
 let talk = [], draft = '', chatOpen = false, chatKey = '';
@@ -253,8 +246,6 @@ async function say(input) {
     }
   } else {
     talk.push({ id: `ik-${now}`, from: myId(), text, at: now });
-    const bot = state.bots && botsAt(now).find(({ on }) => on?.room === state.room);
-    if (bot) setTimeout(() => { talk.push({ id: `bot-${now}`, from: bot.id, text: 'Veel succes met studeren!', at: net.now() }); tick(); }, 4000);
   }
   save();
   tick();
@@ -262,7 +253,7 @@ async function say(input) {
 function showChat(now) {
   const list = $('talk');
   if (!list) return;
-  const wait = study.chatWait(state.chatAt, now), names = new Map(everyone().map((person) => [person.id, person.me ? 'Jij' : person.bot ? `${person.name} (bot)` : person.name]));
+  const wait = study.chatWait(state.chatAt, now), names = new Map(everyone().map((person) => [person.id, person.me ? 'Jij' : person.name]));
   $('send').disabled = wait > 0;
   $('send').textContent = wait ? study.clock(wait) : 'Stuur';
   const key = JSON.stringify(talk.map(({ id, from }) => [id, names.get(from)]));
@@ -293,21 +284,29 @@ function studyView() {
   return [
     state.rest && h('div', { class: 'block rest' }, h('div', { class: 'row' }, h('p', { class: 'grow' }, 'Pauze, nog ', h('b', { id: 'rest' })), h('button', { class: 'side', onclick: () => { state.rest = null; save(); render(); } }, 'Stop pauze'))),
     h('div', {}, h('span', { class: 'label' }, 'Hoe lang?'), choose(study.GOALS.map((n) => [n, n ? `${n} min` : 'Vrij']), state.goal, (n) => { state.goal = n; save(); render(); })),
-    h('button', { class: 'main', id: 'start', onclick: begin }, 'Begin met studeren'),
+    h('button', { class: 'main', id: 'start', onclick: () => begin() }, 'Begin met studeren'),
+    h('p', { class: 'note' }, 'Of tik in de klas op een vrije stoel: je mannetje loopt binnen, gaat zitten en je tijd begint.'),
+    net.online && !state.group && h('div', { class: 'block' }, h('p', {}, 'Je zit nog niet in een klas met je vrienden.'), h('button', { class: 'side', onclick: () => go('rang') }, 'Maak een klas of doe mee')),
     ...list,
     h('div', {}, h('label', { class: 'label', for: 'subject' }, 'Wat studeer je?'), subject),
     h('div', {}, h('span', { class: 'label' }, 'Wat doet je mannetje?'), choose([['schrijven', 'Schrijven'], ['typen', 'Laptop'], ['lezen', 'Lezen']], state.how, (how) => { state.how = how; save(); render(); })),
     h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'strict', checked: state.strict, onchange: (event) => { state.strict = event.target.checked; save(); } }), h('span', {}, 'Pauzeer mijn tijd als ik deze app verlaat')),
-    h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'bots', checked: state.bots, onchange: (event) => { state.bots = event.target.checked; save(); tick(); } }), h('span', {}, 'Vul lege stoelen met bots')),
     chatBlock(),
     h('p', { class: 'note' }, 'Tip voor iPhone: zet ook een Focus aan via Instellingen, dan krijg je geen meldingen. Laat dit scherm open terwijl je studeert.'),
   ];
 }
-function begin() {
+// Alleen wie net begon, zien we binnenlopen.
+const arrived = (on, now) => (!on.pause && !on.done && now - on.since < 15_000 ? on.since : 0);
+function begin(seat = study.freeSeat(new Set(stage.seats.values()), stage.room.seats.length, state.seat ?? study.hash(myId()) % 12)) {
   state.rest = null;
-  state.session = study.start({ room: state.room, goal: state.goal, how: state.how, subject: state.subject.trim() }, net.now());
+  state.seat = seat ?? null;
+  state.session = study.start({ room: state.room, goal: state.goal, how: state.how, subject: state.subject.trim(), seat }, net.now());
   emotesOpen = chatOpen = false;
   save(); announce(); stayAwake(); render();
+}
+function moveTo(seat) {
+  state.seat = state.session.seat = seat;
+  save(); announce(); tick();
 }
 function togglePause() {
   if (state.session.since === null) { study.resume(state.session, net.now()); stayAwake(); } else { study.pause(state.session, net.now()); study.bank(state, net.now()); }
@@ -355,7 +354,7 @@ const dots = (colors, current, name, onpick) => h('div', { class: 'dots', role: 
 function lookPanel() {
   const tried = wish && wish.kind !== 'emote' ? { ...state.look, [wish.kind]: wish.id } : state.look;
   stage.showStudio(tried);
-  const cards = lookTab === 'skin' ? null : h('div', { class: 'grid' }, ofKind(lookTab).map((entry) => {
+  const cards = lookTab === 'skin' ? null : h('div', { class: 'grid' }, ofKind(lookTab).filter((entry) => view !== 'nieuw' || owns(entry)).map((entry) => {
     const on = wish ? wish === entry : state.look[lookTab] === entry.id;
     return h('button', { class: 'card', 'aria-pressed': String(on), onclick: () => {
       if (entry.kind === 'emote') { stage.play(entry.id.slice(6)); wish = owns(entry) ? null : entry; render(); } else if (owns(entry)) wear({ [entry.kind]: entry.id });
@@ -363,7 +362,7 @@ function lookPanel() {
     } }, h('img', { alt: '', src: picture(entry, state.look) }), entry.name, priceTag(entry));
   }));
   return [
-    h('div', { class: 'tabs' }, LOOK_TABS.map(([id, name]) => h('button', { 'aria-pressed': String(id === lookTab), onclick: () => { lookTab = id; wish = null; render(); } }, name))),
+    h('div', { class: 'tabs' }, LOOK_TABS.filter(([id]) => view !== 'nieuw' || id === 'skin' || ofKind(id).filter(owns).length > 1).map(([id, name]) => h('button', { 'aria-pressed': String(id === lookTab), onclick: () => { lookTab = id; wish = null; render(); } }, name))),
     lookTab === 'hair' && dots(HAIR_COLORS, state.look.hairColor, 'Haarkleur', (n) => wear({ hairColor: n })),
     lookTab === 'skin' && dots(SKINS, state.look.skin, 'Huidskleur', (n) => wear({ skin: n })),
     lookTab === 'top' && [dots(COLORS, state.look.topColor, 'Kleur bovenstuk', (n) => wear({ topColor: n }))],
@@ -419,7 +418,8 @@ function turnPiece() {
   }
   toast('Hier is geen plaats om te draaien.');
 }
-stage.onPick = ({ actor, index, cell }) => {
+stage.onPick = ({ actor, index, cell, seat }) => {
+  if (seat !== undefined) return state.session ? moveTo(seat) : begin(seat);
   if (actor) { stage.play('zwaai'); return; }
   if (visiting) return;
   if (index !== null && index !== chosen && !(chosen !== null && item(state.home.items[index].id).flat)) { chosen = index; wish = null; return render(); }
@@ -437,7 +437,7 @@ stage.onPick = ({ actor, index, cell }) => {
 function visitView() {
   const person = everyone().find(({ id }) => id === visiting) ?? null;
   if (!person) { visiting = null; return homeView(); }
-  stage.showHome(person.home ?? botHome(person.id), person.look);
+  stage.showHome(person.home, person.look);
   const now = net.now();
   return [
     h('h1', {}, `Bij ${person.name} thuis`),
@@ -445,11 +445,6 @@ function visitView() {
     study.isHere(person, now) && h('button', { class: 'main', onclick: () => { state.room = person.on.room; go('klas'); setTimeout(() => stage.cut(person.id), 50); } }, `Kijk mee in ${PLACE[person.on.room]}`),
     h('button', { class: 'side', onclick: () => go('rang') }, 'Terug naar de ranglijst'),
   ];
-}
-function botHome(id) {
-  const n = study.hash(id), items = [];
-  for (const kind of ['bed', 'game', 'kast', 'bank', 'tapijt', 'kat', 'vis', 'lamp', 'piano', 'plant'].filter((_, at) => (n >> at) % 3 !== 1)) { const piece = firstPlace(items, `huis-${kind}`); if (piece) items.push(piece); }
-  return { wall: n % WALLS.length, floor: (n >> 3) % FLOORS.length, items };
 }
 
 // --- Voortgang ---
@@ -468,7 +463,7 @@ function progressView() {
     h('div', { class: 'week', role: 'img', 'aria-label': week.map(({ name, seconds }) => `${name} ${study.spoken(seconds)}`).join(', ') }, week.map(({ name, seconds, today: now7 }) => h('div', { class: now7 && 'now' }, h('small', {}, seconds >= 60 ? (seconds >= 3600 ? `${Math.floor(seconds / 3600)}u${String(Math.floor(seconds / 60) % 60).padStart(2, '0')}` : `${Math.floor(seconds / 60)}m`) : ''), h('i', { style: `height:${Math.max(3, seconds / top * 84)}px` }), name))),
     subjects.length > 0 && h('div', {}, h('h2', {}, 'Per vak'), h('ul', { class: 'subjects' }, subjects.map(([name, seconds]) => h('li', {}, h('b', {}, name), h('span', {}, study.spoken(seconds)), h('span', { class: 'bar' }, h('i', { style: `width:${seconds / subjects[0][1] * 100}%` })))))),
     h('h2', {}, `Medailles: ${won} van ${study.MEDALS.length}`),
-    h('ul', { class: 'medals' }, study.MEDALS.map(({ id, name, how, coins: prize }) => h('li', { class: state.medals[id] && 'won' }, h('b', {}, name), h('span', {}, how), h('small', {}, state.medals[id] ? 'Behaald' : coins(prize))))),
+    h('ul', { class: 'medals' }, study.MEDALS.map(({ id, name, how, coins: prize }) => h('li', { class: state.medals[id] && 'won' }, h('b', {}, name), h('span', {}, how), h('small', {}, state.medals[id] ? 'Behaald' : prize > 0 && coins(prize))))),
     installBlock(),
     net.online && net.uid && h('div', { class: 'block' }, h('h2', {}, `Account ${net.accountName()}`), h('button', { class: 'side', onclick: logOut }, 'Log uit'), h('button', { class: 'side', onclick: passwordDialog }, 'Wijzig wachtwoord'), h('button', { class: 'side', onclick: removeDialog }, 'Verwijder account')),
   ];
@@ -520,8 +515,8 @@ function showRanking(now) {
 const link = () => `${location.origin}${location.pathname}#${state.group.code}`;
 async function copy(text, done) { try { await navigator.clipboard.writeText(text); toast(done); } catch { toast(text); } }
 function groupBlock() {
-  if (!net.online) return h('div', { class: 'block' }, h('h2', {}, 'Dit is de proefversie'), h('p', {}, 'Hier oefen je met bots. In de online versie maak je een klas met een code, en zie je hier je vrienden.'));
-  if (state.group) return h('div', { class: 'block' }, h('h2', {}, 'Nodig je vrienden uit'), h('p', { class: 'code', id: 'code' }, state.group.code), h('div', { class: 'row' }, h('button', { class: 'side grow', onclick: () => copy(link(), 'De link is gekopieerd.') }, 'Kopieer link'), h('button', { class: 'side', onclick: () => ask(`${state.group.name} verlaten?`, [h('p', {}, 'Je houdt je tijd, munten en huis. Met de code kun je later terug.')], [['Blijf'], ['Verlaat', async () => { await net.leave(); others = []; talk = []; state.group = null; state.bots = true; save(); render(); }, true]]) }, 'Verlaat')));
+  if (!net.online) return h('div', { class: 'block' }, h('h2', {}, 'Dit is de proefversie'), h('p', {}, 'In de online versie maak je een klas met een code, en zie je hier je vrienden.'));
+  if (state.group) return h('div', { class: 'block' }, h('h2', {}, 'Nodig je vrienden uit'), h('p', { class: 'code', id: 'code' }, state.group.code), h('div', { class: 'row' }, h('button', { class: 'side grow', onclick: () => copy(link(), 'De link is gekopieerd.') }, 'Kopieer link'), h('button', { class: 'side', onclick: () => ask(`${state.group.name} verlaten?`, [h('p', {}, 'Je houdt je tijd, munten en huis. Met de code kun je later terug.')], [['Blijf'], ['Verlaat', async () => { await net.leave(); others = []; talk = []; state.group = null; save(); render(); }, true]]) }, 'Verlaat')));
   const code = h('input', { type: 'text', id: 'join-code', maxlength: 6, autocapitalize: 'characters', autocomplete: 'off', placeholder: 'Code van 6 tekens' });
   const name = h('input', { type: 'text', id: 'class-name', maxlength: 24, autocomplete: 'off', placeholder: 'Naam van je klas' });
   return h('div', { class: 'block' }, h('h2', {}, 'Studeer met je vrienden'),
@@ -534,7 +529,6 @@ async function joinClass(code) {
 async function setClass(group) {
   if (state.group && state.group.code !== group.code) await net.leave();
   state.group = group;
-  state.bots = false;
   save();
   openClass();
   render();
@@ -561,7 +555,8 @@ function newView() {
     h('h1', {}, 'Maak je mannetje'),
     h('div', {}, h('label', { class: 'label', for: 'name' }, 'Hoe heet je?'), name),
     h('button', { class: 'main', id: 'ready', disabled: !state.name.trim(), onclick: () => { state.name = state.name.trim().slice(0, 16); state.ready = true; save(); if (state.group) openClass(); go('klas'); fromLink(); } }, 'Naar de klas'),
-    ...lookPanel(), buyBar((entry) => { if (entry.kind !== 'emote') state.look[entry.kind] = entry.id; }),
+    ...lookPanel(),
+    h('p', { class: 'note' }, 'Met studeren verdien je munten: elke minuut één. Daarmee koop je kleren, emotes en meubels.'),
   ];
 }
 let signUp = true;

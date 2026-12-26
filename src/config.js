@@ -1,4 +1,4 @@
-// Gegevens van het Firebase-project. Staat hier null, dan werkt de app zonder vrienden, met bots.
+// Gegevens van het Firebase-project. Staat hier null, dan werkt de app zonder vrienden.
 // Deze gegevens mogen openbaar zijn: de regels in database.rules.json bepalen wie wat mag.
 export const firebaseConfig = {
   apiKey: 'AIzaSyBDAxjV-yECngEcN93HA9Hcx9vTXYyeLwM',

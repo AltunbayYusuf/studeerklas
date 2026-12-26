@@ -60,6 +60,7 @@ function klas() {
   return {
     walls, k, g, seats, sky: '#bfe7fb', board: { at: [0, 2.03, -4.79], size: [5.1, 1.56], paint: '#24493f', ink: '#f7f5ea' },
     hemi: ['#fff8e8', '#d0a078', 2.4], sun: ['#ffe9bd', 2.3, [-7, 7.5, -2]], points: [],
+    door: { x: -4.25, z: 4.86, lane: 3.95 },
     views: [155, 25, 205], // waar de camera staat, in graden rond de ruimte
   };
 }
@@ -142,7 +143,21 @@ export function buildRoom(id) {
   board.position.set(...at);
   root.add(board);
   const { seats, sky, hemi, sun, points, views } = room;
-  return { root, seats, sky, hemi, sun, points, views, write: (title, lines) => { chalk(canvas, room.board, title, lines); texture.needsUpdate = true; } };
+  const door = room.door && doorway(root, room.door);
+  return { root, door, seats, sky, hemi, sun, points, views, write: (title, lines) => { chalk(canvas, room.board, title, lines); texture.needsUpdate = true; } };
+}
+
+// Een deur die opendraait als er iemand binnenkomt.
+function doorway(root, { x, z, lane }) {
+  const frame = new Kit().at(x, 0, z, Math.PI).plane('#7a6a86', [1.1, 2.2], [0, 1.1, 0.004]).mesh(glow, false);
+  const posts = new Kit().at(x, 0, z, Math.PI);
+  for (const s of [-1, 1]) posts.box(CREAM, [0.1, 2.3, 0.09], [s * 0.58, 1.15, 0.03]);
+  posts.box(CREAM, [1.26, 0.1, 0.09], [0, 2.3, 0.03]);
+  const leaf = new THREE.Group();
+  leaf.position.set(x - 0.52, 0, z - 0.05);
+  leaf.add(new Kit().round(TEAL, [1.04, 2.2, 0.05], [0.52, 1.1, 0], {}, 0.015).box('#bfe7fb', [0.5, 0.6, 0.06], [0.52, 1.6, 0]).ball(YELLOW, 0.045, [0.93, 1.02, -0.05]).mesh());
+  root.add(frame, posts.mesh(), leaf);
+  return { x, z: z + 0.7, lane, door: true, leaf };
 }
 
 function chalk(canvas, { paint, ink }, title, lines) {

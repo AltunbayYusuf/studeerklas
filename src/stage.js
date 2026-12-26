@@ -1,10 +1,11 @@
 // Het podium: tekent de 3D-wereld en regisseert de camera.
 import * as THREE from '../vendor/three.module.min.js';
-import { Kit, dispose } from './kit.js';
+import { Kit, dispose, glow } from './kit.js';
 import { Avatar, EMOTE_TIME } from './avatar.js';
 import { buildRoom, deskThings, SEAT } from './rooms.js';
 import { furniture } from './furniture.js';
 import { seatPeople, hash } from './study.js';
+import { route, walkAt } from './walk.js';
 import { GRID, WALLS, FLOORS, item, footprint } from './items.js';
 
 const CELL = 0.8, HALF = GRID * CELL / 2, FRAME = 1000 / 30;
@@ -30,6 +31,8 @@ export class Stage {
   onShot = () => {};
   onPick = () => {};
   now = Date.now;
+  seats = new Map(); // id -> nummer van de stoel
+  walks = new Map(); // id -> { since, from }: wie al binnenliep, komt niet nog eens door de deur
 
   constructor(canvas, tags) {
     this.canvas = canvas;
@@ -79,17 +82,26 @@ export class Stage {
     this.scene.background = new THREE.Color(this.room.sky);
     this.scene.add(this.room.root);
     lights(this.scene, this.room, 7.5);
-    this.seats = this.memory?.id === id ? this.memory.seats : new Map();
+    this.seats = new Map();
+    this.arrows = this.room.seats.map(({ x, z }) => {
+      const arrow = new Kit().tube('#ffd23f', [0.16, 0.01, 0.42], [0, 0, 0]).mesh(glow, false);
+      arrow.position.set(x, 1.3, z);
+      arrow.visible = false;
+      this.scene.add(arrow);
+      return arrow;
+    });
   }
-  // people: { id, name, look, how, paused, emote: { id, at } }
-  setPeople(people) {
+  // people: { id, name, look, how, paused, seat, arrived, emote: { id, at } }. arrived: wanneer iemand begon, als dat net was.
+  // choosing: jij zit nog niet, dus toon de vrije stoelen.
+  setPeople(people, choosing = false) {
     if (this.kind !== 'room') return;
-    const ids = people.map(({ id }) => id);
-    this.seats = seatPeople(ids, this.room.seats.length, this.seats);
-    this.memory = { id: this.roomId, seats: this.seats };
+    this.seats = seatPeople(people, this.room.seats.length);
+    const taken = new Set(this.seats.values());
+    this.arrows.forEach((arrow, n) => { arrow.visible = choosing && !taken.has(n); });
     for (const [id, entry] of this.people) {
       if (this.seats.has(id)) continue;
       dispose(entry.group);
+      dispose(entry.avatar.root);
       entry.tag.remove();
       this.people.delete(id);
       if (this.shot?.id === id) this.shot = null;
@@ -99,14 +111,10 @@ export class Stage {
       let entry = this.people.get(person.id);
       const key = JSON.stringify([person.look, person.how]);
       if (!entry) {
-        const seat = this.room.seats[this.seats.get(person.id)];
-        entry = { seat, group: new THREE.Group(), avatar: new Avatar(person.look), phase: hash(person.id) % 97, tag: document.createElement('div') };
-        entry.group.position.set(seat.x, 0, seat.z);
-        entry.group.rotation.y = seat.ry;
-        entry.group.add(entry.avatar.root);
+        entry = { at: { x: 0, z: 0, ry: 0, sit: 1 }, group: new THREE.Group(), avatar: new Avatar(person.look), phase: hash(person.id) % 97, tag: document.createElement('div') };
         entry.tag.className = 'tag';
         this.tags.append(entry.tag);
-        this.scene.add(entry.group);
+        this.scene.add(entry.group, entry.avatar.root);
         this.people.set(person.id, entry);
       } else if (entry.key !== key) entry.avatar.dress(person.look);
       if (entry.key !== key) {
@@ -115,6 +123,7 @@ export class Stage {
         entry.group.add(entry.things);
         entry.key = key;
       }
+      this.settle(entry, person);
       const at = person.emote?.at ?? 0;
       if (entry.emoteAt !== undefined && at > entry.emoteAt && this.now() - at < 15_000) {
         entry.playing = { id: person.emote.id, from: performance.now() / 1000 };
@@ -125,6 +134,33 @@ export class Stage {
       entry.tag.classList.toggle('me', Boolean(person.me));
       entry.tag.classList.toggle('paused', Boolean(person.paused));
     }
+  }
+  // Zet iemand op zijn stoel. Wie net begon komt door de deur, wie een andere stoel kiest loopt erheen.
+  settle(entry, person) {
+    const number = this.seats.get(person.id);
+    if (entry.number === number) return;
+    const seat = this.room.seats[number], now = performance.now() / 1000, before = entry.seat;
+    Object.assign(entry, { number, seat, path: null });
+    entry.group.position.set(seat.x, 0, seat.z);
+    entry.group.rotation.y = seat.ry;
+    if (calm.matches) return;
+    if (before) Object.assign(entry, { path: route(before, seat), from: now });
+    else if (this.room.door && person.arrived) {
+      const known = this.walks.get(person.id);
+      if (known?.since !== person.arrived) this.walks.set(person.id, { since: person.arrived, from: now });
+      Object.assign(entry, { path: route(this.room.door, seat), from: this.walks.get(person.id).from });
+      if (!this.shot?.id && known?.since !== person.arrived) { this.view = -1; this.cut(); } // een hoek waarin je de deur ziet
+    }
+  }
+  move(entry, now, step) {
+    const { seat, path, avatar } = entry;
+    const at = path ? walkAt(path, seat, Math.max(0, now - entry.from)) : { x: seat.x, z: seat.z, ry: seat.ry, sit: 1, walking: false };
+    if (at.sit === 1) entry.path = null;
+    const { root } = avatar, turn = Math.atan2(Math.sin(at.ry - root.rotation.y), Math.cos(at.ry - root.rotation.y));
+    root.position.set(at.x, 0, at.z);
+    root.rotation.y += entry.at.placed && at.sit < 1 ? turn * Math.min(1, step * 11) : turn;
+    entry.at = { ...at, placed: true };
+    if (entry.things) entry.things.visible = at.sit === 1;
   }
   act(id, emote) {
     const entry = this.people.get(id);
@@ -155,7 +191,9 @@ export class Stage {
     const { camera, w, h } = this, tilt = 0.76, room = 1 - 2 * Math.min(90, h * 0.22) / h;
     this.lens(30);
     camera.clearViewOffset();
+    const { door } = this.room;
     const points = this.room.seats.flatMap(({ x, z, ry }) => [V(x, 0, z), V(x, 2.1, z), V(x + Math.sin(ry) * 0.9, 0, z + Math.cos(ry) * 0.9)]);
+    if (door) points.push(V(door.x, 0, door.lane), V(door.x, 1.9, door.lane));
     const mid = V(0, 0, 0);
     this.room.seats.forEach(({ x, z }) => mid.add(V(x, 0, z).divideScalar(this.room.seats.length)));
     const away = V(Math.sin(angle) * Math.cos(tilt), Math.sin(tilt), Math.cos(angle) * Math.cos(tilt));
@@ -181,8 +219,8 @@ export class Stage {
   // Zet elke naam boven het hoofd, en schuift namen die elkaar raken uit elkaar.
   place() {
     const seen = [];
-    for (const { seat, tag } of this.people.values()) {
-      const p = V(seat.x, 1.72, seat.z).project(this.camera);
+    for (const { at, tag } of this.people.values()) {
+      const p = V(at.x, 2.1 - at.sit * 0.38, at.z).project(this.camera);
       tag.hidden = p.z > 1 || Math.abs(p.x) > 1 || Math.abs(p.y) > 1;
       if (tag.hidden) continue;
       const half = tag.offsetWidth / 2;
@@ -271,9 +309,16 @@ export class Stage {
   click(event) {
     if (this.kind === 'studio') return this.onPick({ actor: true });
     if (this.kind === 'room') {
+      if (this.shot?.id) return this.cut();
       const box = this.canvas.getBoundingClientRect(), x = event.clientX - box.left, y = event.clientY - box.top;
-      const near = [...this.people].map(([id, { seat }]) => { const p = V(seat.x, 1.1, seat.z).project(this.camera); return { id, far: Math.hypot((p.x + 1) / 2 * this.w - x, (1 - p.y) / 2 * this.h - y) }; }).sort((a, b) => a.far - b.far)[0];
-      return this.cut(!this.shot?.id && near?.far < 45 ? near.id : null);
+      const far = (sx, sy, sz) => { const p = V(sx, sy, sz).project(this.camera); return Math.hypot((p.x + 1) / 2 * this.w - x, (1 - p.y) / 2 * this.h - y); };
+      const taken = new Set(this.seats.values());
+      const near = [
+        ...[...this.people].map(([id, { at }]) => ({ id, far: far(at.x, 1.1, at.z) })),
+        ...this.room.seats.flatMap((seat, n) => (taken.has(n) ? [] : [{ seat: n, far: Math.min(far(seat.x, 0.5, seat.z), far(seat.x, 1.3, seat.z)) }])),
+      ].sort((a, b) => a.far - b.far)[0];
+      if (!(near?.far < 45)) return this.cut();
+      return near.id ? this.cut(near.id) : this.onPick({ seat: near.seat });
     }
     if (this.kind !== 'home') return;
     const box = this.canvas.getBoundingClientRect(), ray = new THREE.Raycaster();
@@ -290,7 +335,18 @@ export class Stage {
     const emote = (playing) => (playing && now - playing.from < EMOTE_TIME ? { id: playing.id, t: Math.max(0, now - playing.from) } : null);
     const t = calm.matches ? 0 : now;
     if (this.kind === 'room') {
-      for (const { avatar, person, phase, playing } of this.people.values()) avatar.pose(t + phase, { how: person.how, seat: SEAT, paused: person.paused, emote: emote(playing) });
+      const step = Math.min(0.1, now - (this.drawn ?? now)), { door } = this.room;
+      this.drawn = now;
+      let open = false;
+      for (const entry of this.people.values()) {
+        const { avatar, person, phase, playing } = entry;
+        this.move(entry, now, step);
+        const { x, z, sit, walking } = entry.at;
+        open ||= Boolean(door) && walking && Math.hypot(x - door.x, z - door.z) < 2.3;
+        avatar.pose(t + phase, { how: person.how, seat: SEAT, sit, walk: walking, paused: person.paused, emote: walking ? null : emote(playing) });
+      }
+      if (door) door.leaf.rotation.y += ((open ? 1.75 : 0) - door.leaf.rotation.y) * Math.min(1, step * 8);
+      this.arrows.forEach((arrow, n) => { arrow.position.y = 1.3 + Math.sin(t * 3 + n * 0.5) * 0.05; });
       this.aim(now);
     } else if (this.kind === 'studio') {
       this.actor.pose(t, { emote: emote(this.acting) });

@@ -1,6 +1,6 @@
 // Laat de app ook openen zonder internet: eerst het net, en anders de laatst bewaarde versie.
-const STORE = 'studeerklas-1';
-const FILES = ['./', 'style.css', 'manifest.webmanifest', 'icons/icon-180.png', ...['main', 'stage', 'rooms', 'avatar', 'furniture', 'kit', 'items', 'study', 'bots', 'net', 'config'].map((name) => `src/${name}.js`), ...['three.module.min', 'three.core.min', 'RoundedBoxGeometry'].map((name) => `vendor/${name}.js`)];
+const STORE = 'studeerklas-2';
+const FILES = ['./', 'style.css', 'manifest.webmanifest', 'icons/icon-180.png', ...['main', 'stage', 'rooms', 'avatar', 'furniture', 'kit', 'items', 'study', 'walk', 'net', 'config'].map((name) => `src/${name}.js`), ...['three.module.min', 'three.core.min', 'RoundedBoxGeometry'].map((name) => `vendor/${name}.js`)];
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(STORE).then((store) => store.addAll(FILES)).then(() => self.skipWaiting()));
 });
