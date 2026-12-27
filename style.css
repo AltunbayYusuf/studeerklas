@@ -42,6 +42,9 @@ h2 { font-size: 18px; font-weight: 700; line-height: 1.2; }
 .rooms small { font-size: 13px; opacity: .8; margin-left: 3px; }
 .coins { display: flex; align-items: center; gap: 7px; background: var(--deep); color: #fff; font-weight: 700; border-radius: 14px; min-height: 44px; padding: 0 13px; font-variant-numeric: tabular-nums; margin-left: auto; }
 .coin { width: 18px; height: 18px; border-radius: 50%; background: var(--yellow); box-shadow: inset 0 0 0 3px #e0a81a; flex: none; display: inline-block; vertical-align: -3px; }
+#top .calmer { margin-left: auto; display: flex; align-items: center; gap: 6px; background: var(--deep); color: #fff; font-weight: 600; font-size: 15px; border-radius: 14px; min-height: 44px; padding: 0 12px; }
+.calmer svg { width: 18px; height: 18px; fill: currentColor; }
+.calmer + .coins { margin-left: 0; }
 .timer { background: var(--deep); color: #fff; border-radius: 16px; padding: 9px 16px 10px; line-height: 1; }
 .timer b { display: block; font-size: 42px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 .timer span { display: block; font-size: 14px; color: #ccd5ff; margin-top: 5px; }
@@ -172,6 +175,27 @@ dialog .big { font-size: 46px; font-weight: 700; line-height: 1; }
 #toast:empty { display: none; }
 
 [data-busy] ~ #toast { top: calc(112px + env(safe-area-inset-top)); }
+
+/* De rustige modus: een donker scherm met een timer, zonder 3D en zonder felle kleuren. */
+#app[data-quiet], #app[data-quiet] ~ * { color-scheme: dark; --paper: #101114; --soft: #1d1f24; --ink: #ececee; --mute: #94979f; --line: #30333a; --blue: #ececee; --yellow: #ececee; --red: #ececee; --deep: #101114; }
+#app[data-quiet][data-view] { background: var(--paper); color: var(--ink); grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
+#app[data-quiet] #stage { display: none; }
+#app[data-quiet][data-view] #panel { grid-area: 1 / 1; width: 100%; max-width: 500px; margin: 0 auto; padding-top: max(28px, env(safe-area-inset-top)); }
+#app[data-quiet][data-view] #nav { grid-area: 2 / 1; border-top: 1px solid var(--line); }
+#app[data-quiet] #nav button { color: var(--mute); }
+#app[data-quiet] #nav button[aria-current] { background: var(--soft); color: var(--ink); }
+#app[data-quiet] .main, #app[data-quiet] ~ dialog .main { color: #101114; }
+#app[data-quiet] .main:hover, #app[data-quiet] ~ dialog .main:hover { background: #cfd0d4; }
+#app[data-quiet] .pick button[aria-pressed=true], #app[data-quiet] .side.on { background: var(--ink); color: #101114; }
+#app[data-quiet] .list img, #app[data-quiet] .list .cheer { display: none; }
+#app[data-quiet] .list .with { grid-template-columns: minmax(0, 1fr); }
+#app[data-quiet] .list button { grid-template-columns: minmax(0, 1fr) auto; }
+#app[data-quiet] .boost { background: none; color: var(--mute); padding: 0; font-weight: 500; }
+#app[data-quiet] ~ #toast { left: 50%; top: calc(16px + env(safe-area-inset-top)); background: var(--soft); }
+.focus { text-align: center; padding: clamp(24px, 11vh, 120px) 0 clamp(20px, 7vh, 70px); }
+.focus b { display: block; font-size: clamp(64px, 21vw, 132px); font-weight: 500; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.focus span { display: block; color: var(--mute); margin-top: 10px; font-size: 17px; }
+.plainly { min-height: 44px; color: var(--mute); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 
 @media (min-width: 860px) {
   #app, #app[data-busy] { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) 400px; }

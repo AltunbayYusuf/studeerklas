@@ -23,7 +23,7 @@ function h(tag, props = {}, ...kids) {
 
 // --- Bewaren ---
 const KEY = 'studeerklas';
-const fresh = () => ({ v: 1, at: 0, name: '', look: structuredClone(START_LOOK), home: structuredClone(START_HOME), owned: { 'huis-bed': 1, 'huis-plant': 1 }, coins: 0, earned: true, total: 0, day: null, week: null, session: null, room: 'klas', goal: 25, how: 'schrijven', subject: '', seat: null, days: {}, subjects: {}, medals: {}, cheered: 0, early: false, dayGoal: 60, goalPaid: '', rest: null, chatAt: 0 });
+const fresh = () => ({ v: 1, at: 0, name: '', look: structuredClone(START_LOOK), home: structuredClone(START_HOME), owned: { 'huis-bed': 1, 'huis-plant': 1 }, coins: 0, earned: true, quiet: false, total: 0, day: null, week: null, session: null, room: 'klas', goal: 25, how: 'schrijven', subject: '', seat: null, days: {}, subjects: {}, medals: {}, cheered: 0, early: false, dayGoal: 60, goalPaid: '', rest: null, chatAt: 0 });
 function read(text) {
   try {
     const found = JSON.parse(text);
@@ -74,6 +74,7 @@ function toast(text) {
 }
 let audio = null;
 function chime() {
+  if (state.quiet) return;
   try {
     audio ??= new AudioContext();
     [523, 659, 784].forEach((tone, n) => {
@@ -105,11 +106,21 @@ function go(next, who = null) {
   render();
   $('panel').scrollTop = 0;
 }
+// De rustige modus toont alleen een timer, voor wie de klas niet op zijn scherm wil. Je zit wel gewoon in de klas.
+const quiet = () => state.quiet && view === 'klas';
+function setQuiet(on) {
+  state.quiet = on;
+  emotesOpen = false;
+  save(); render();
+}
 function render() {
   const busy = view === 'klas' && Boolean(state.session);
   const app = $('app');
   app.dataset.view = view;
   app.toggleAttribute('data-busy', busy);
+  app.toggleAttribute('data-quiet', quiet());
+  document.querySelector('meta[name=theme-color]').content = quiet() ? '#101114' : '#1b2559';
+  stage.stopped = quiet(); // wat je niet ziet, hoeft niet getekend
   const tabs = ['laden', 'login', 'nieuw'].includes(view) ? [] : TABS;
   $('nav').replaceChildren(...tabs.map(([id, name, path]) => {
     const button = h('button', { onclick: () => go(id), 'aria-current': id === view && 'page' }, name);
@@ -123,12 +134,14 @@ function render() {
   tick();
 }
 function top(busy) {
-  if (['laden', 'login', 'nieuw'].includes(view)) return [];
+  if (['laden', 'login', 'nieuw'].includes(view) || quiet()) return [];
   const purse = h('div', { class: 'coins', 'aria-label': `${state.coins} munten` }, coins(state.coins));
-  if (busy) return [h('div', { class: 'timer' }, h('b', { id: 'clock' }), h('span', { id: 'clock-note' })), purse];
   if (view !== 'klas') return [purse];
-  if (study.OPEN.length < 2) return [purse];
-  return [h('div', { class: 'rooms', role: 'group', 'aria-label': 'Kies een ruimte' }, study.OPEN.map((id) => [id, ROOMS[id]]).map(([id, name]) => h('button', { 'aria-pressed': String(id === state.room), onclick: () => { state.room = id; save(); render(); } }, name === 'Bibliotheek' ? 'Bib' : name, h('small', { 'data-count': id })))), purse];
+  const calmer = h('button', { class: 'calmer', id: 'quiet', onclick: () => setQuiet(true) }, 'Rustig');
+  calmer.insertAdjacentHTML('afterbegin', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>');
+  if (busy) return [h('div', { class: 'timer' }, h('b', { id: 'clock' }), h('span', { id: 'clock-note' })), calmer, purse];
+  if (study.OPEN.length < 2) return [calmer, purse];
+  return [h('div', { class: 'rooms', role: 'group', 'aria-label': 'Kies een ruimte' }, study.OPEN.map((id) => [id, ROOMS[id]]).map(([id, name]) => h('button', { 'aria-pressed': String(id === state.room), onclick: () => { state.room = id; save(); render(); } }, name === 'Bibliotheek' ? 'Bib' : name, h('small', { 'data-count': id })))), calmer, purse];
 }
 
 // --- Elke seconde: tijden, camera en lijsten ---
@@ -299,18 +312,21 @@ function goalPicker() {
     h('div', { class: 'exact' }, h('button', { class: 'side', 'aria-label': '5 minuten minder', onclick: () => step(-1) }, '−'), h('label', {}, input, ' minuten'), h('button', { class: 'side', 'aria-label': '5 minuten meer', onclick: () => step(1) }, '+')));
 }
 function studyView() {
+  const calmView = quiet(), loud = calmView && h('button', { class: 'plainly', id: 'loud', onclick: () => setQuiet(false) }, 'Toon de klas');
   const list = [h('p', { class: 'boost', id: 'boost' }), h('h2', { id: 'here-title' }), h('ul', { class: 'list', id: 'here' })];
   if (state.session) {
     const paused = state.session.since === null;
     return [
+      calmView && h('div', { class: 'focus' }, h('b', { id: 'clock' }), h('span', { id: 'clock-note' })),
       h('div', { class: 'row' },
         h('button', { class: 'side grow', id: 'pause', onclick: togglePause }, paused ? 'Ga verder' : 'Pauze'),
-        h('button', { class: `side grow${emotesOpen ? ' on' : ''}`, 'aria-expanded': String(emotesOpen), onclick: () => { emotesOpen = !emotesOpen; chatOpen = false; render(); } }, 'Emotes'),
+        !calmView && h('button', { class: `side grow${emotesOpen ? ' on' : ''}`, 'aria-expanded': String(emotesOpen), onclick: () => { emotesOpen = !emotesOpen; chatOpen = false; render(); } }, 'Emotes'),
         h('button', { class: `side grow${chatOpen ? ' on' : ''}`, 'aria-expanded': String(chatOpen), onclick: () => { chatOpen = !chatOpen; emotesOpen = false; render(); } }, 'Chat'),
         h('button', { class: 'side grow', id: 'stop', onclick: () => ask('Stoppen met studeren?', [h('p', {}, 'De minuten tot nu toe en je munten blijven van jou.')], [['Blijf studeren'], ['Stop', () => stop(), true]]) }, 'Stop')),
       emotesOpen && h('div', { class: 'emotes' }, ofKind('emote').filter(owns).map((entry) => h('button', { class: 'card', onclick: () => doEmote(entry.id) }, h('img', { alt: '', src: picture(entry, state.look) }), entry.name))),
       chatOpen && chatBlock(),
       ...list,
+      loud,
     ];
   }
   const subject = h('input', { type: 'text', id: 'subject', maxlength: 24, value: state.subject, placeholder: 'Bijvoorbeeld wiskunde', autocomplete: 'off', oninput: (event) => { state.subject = event.target.value.slice(0, 24); save(); } });
@@ -318,12 +334,13 @@ function studyView() {
     state.rest && h('div', { class: 'block rest' }, h('div', { class: 'row' }, h('p', { class: 'grow' }, 'Pauze, nog ', h('b', { id: 'rest' })), h('button', { class: 'side', onclick: () => { state.rest = null; save(); render(); } }, 'Stop pauze'))),
     goalPicker(),
     h('button', { class: 'main', id: 'start', onclick: () => begin() }, 'Begin met studeren'),
-    h('p', { class: 'note' }, 'Of tik in de klas op een vrije stoel: je mannetje loopt binnen, gaat zitten en je tijd begint.'),
+    !calmView && h('p', { class: 'note' }, 'Of tik in de klas op een vrije stoel: je mannetje loopt binnen, gaat zitten en je tijd begint.'),
     ...list,
     h('div', {}, h('label', { class: 'label', for: 'subject' }, 'Wat studeer je?'), subject),
-    h('div', {}, h('span', { class: 'label' }, 'Wat doet je mannetje?'), choose([['schrijven', 'Schrijven'], ['typen', 'Laptop'], ['lezen', 'Lezen']], state.how, (how) => { state.how = how; save(); render(); })),
+    !calmView && h('div', {}, h('span', { class: 'label' }, 'Wat doet je mannetje?'), choose([['schrijven', 'Schrijven'], ['typen', 'Laptop'], ['lezen', 'Lezen']], state.how, (how) => { state.how = how; save(); render(); })),
     h('p', { class: 'note' }, phone ? 'Verlaat je de app of vergrendel je je scherm, dan staat je tijd stil.' : 'Je studeert in volledig scherm. Ga je eruit, dan staat je tijd stil.'),
-    chatBlock(),
+    !calmView && chatBlock(),
+    loud,
     h('p', { class: 'note' }, 'Tip voor iPhone: zet ook een Focus aan via Instellingen, dan krijg je geen meldingen. Laat dit scherm open terwijl je studeert.'),
   ];
 }

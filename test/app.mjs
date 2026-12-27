@@ -93,6 +93,23 @@ await page.waitForSelector('#rest', { state: 'detached' });
 await page.evaluate(() => { const state = JSON.parse(localStorage.getItem('studeerklas')); state.coins += 100; localStorage.setItem('studeerklas', JSON.stringify(state)); }); // genoeg om te kopen
 await page.reload();
 await page.waitForSelector('#start');
+await page.click('#quiet'); // rustige modus: geen klas, wel gewoon studeren
+assert.equal(await page.locator('#canvas').isVisible(), false);
+await snap('q1');
+await page.click('#start');
+await page.locator('.focus #clock').waitFor();
+await page.locator('#here').getByText('Yusuf').waitFor();
+assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('clock')).color), 'rgb(236, 236, 238)'); // licht op donker
+await snap('q2');
+await page.reload();
+await page.locator('.focus').waitFor(); // je keuze blijft bewaard
+assert.equal(await page.locator('#canvas').isVisible(), false);
+await page.click('#loud');
+await page.locator('#canvas').waitFor();
+await page.waitForFunction(() => !stage.stopped && stage.people.get('ik').at.sit === 1);
+await page.click('#stop');
+await page.locator('#dialog').getByRole('button', { name: 'Stop', exact: true }).click();
+await snap('q3');
 await page.click('#start'); // te lang op pauze: uit de klas
 await page.click('#pause');
 await page.clock.fastForward(29 * 60_000);
@@ -149,6 +166,10 @@ await resting();
 await wide.click('#pause');
 await wide.waitForFunction(() => document.fullscreenElement);
 await running();
+await wide.click('#quiet');
+assert.ok(Math.abs(await wide.evaluate(() => { const { left, width } = document.getElementById('clock').getBoundingClientRect(); return left + width / 2 - innerWidth / 2; })) < 5); // in het midden
+await wide.screenshot({ path: `${out ?? '/tmp'}/q4.png` });
+await wide.click('#loud');
 await wide.click('#stop');
 await wide.locator('#dialog').getByRole('button', { name: 'Stop', exact: true }).click();
 await wide.waitForFunction(() => !document.fullscreenElement);
