@@ -1,6 +1,6 @@
 # Studeerklas
 
-Een studeerspel in 3D: maak een mannetje, studeer samen in een klas, verdien munten en richt je huis in. In de klaschat kan iedereen één bericht per 5 minuten sturen; de database bewaakt dat. Geen buildstap en geen pakketten.
+Een studeerspel in 3D: maak een mannetje, studeer samen in één klas, verdien munten en richt je huis in. In de klaschat kan iedereen één bericht per 5 minuten sturen; de database bewaakt dat. Iedereen met de link zit in dezelfde klas. Geen buildstap en geen pakketten.
 
 - `npm start` opent de app op http://localhost:3000, `npm test` draait de tests voor tijd, munten en meubels.
 - `node test/app.mjs` loopt door alle schermen en heeft Playwright nodig. `node test/online.mjs` test twee spelers tegen de emulators van Firebase.

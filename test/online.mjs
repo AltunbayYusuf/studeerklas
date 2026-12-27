@@ -37,11 +37,9 @@ async function join(name, url = 'http://localhost:4102/') {
   return page;
 }
 const a = await join('Anna');
+const code = 'KLASSE';
+const b = await join('Bilal'); // zonder iets te kiezen in dezelfde klas
 await a.getByRole('button', { name: 'Ranglijst' }).click();
-await a.fill('#class-name', '6 Latijn');
-await a.getByRole('button', { name: 'Maak klas' }).click();
-const code = await a.locator('#code').textContent();
-const b = await join('Bilal', `http://localhost:4102/#${code}`);
 await a.getByText('Bilal').waitFor();
 await a.getByRole('button', { name: 'Studeren', exact: true }).click();
 await b.getByRole('button', { name: 'Studeren', exact: true }).click();

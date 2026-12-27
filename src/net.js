@@ -4,8 +4,7 @@ import { cleanLook, cleanHome } from './items.js';
 
 const SDK = 'https://www.gstatic.com/firebasejs/13.5.1';
 export const online = Boolean(firebaseConfig) && !globalThis.claude?.use;
-export const CODE = /^[A-HJ-NP-Z2-9]{6}$/;
-const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const CLASS = 'KLASSE'; // de code van de ene klas in de database
 const domain = `@speler.${firebaseConfig?.authDomain}`;
 export const NAME = /^[a-z0-9_-]{3,16}$/i;
 
@@ -16,7 +15,6 @@ const MESSAGES = {
   'too-many-requests': 'Te vaak geprobeerd. Wacht even en probeer het opnieuw.',
   'network-request-failed': 'Geen verbinding. Kijk of je internet hebt.',
   PERMISSION_DENIED: 'De database laat dit nog niet toe. De eigenaar moet de nieuwste regels in Firebase zetten.',
-  'no-class': 'Er is geen klas met deze code.',
 };
 export const message = (error) => MESSAGES[String(error?.code ?? '').replace('auth/', '')] ?? `Dat lukte niet. Probeer het opnieuw. (${error?.code ?? error?.name ?? 'onbekend'})`;
 
@@ -72,20 +70,17 @@ export async function writeSave(text) {
   return shelf?.set({ text });
 }
 
-// --- Klassen ---
-export async function createClass(name) {
-  const made = Array.from(crypto.getRandomValues(new Uint8Array(6)), (n) => LETTERS[n % 32]).join('');
-  await fire.set(fire.at(`classes/${made}`), { name, owner: uid });
-  return { code: made, name };
+// --- De klas ---
+// Iedereen met de link zit in dezelfde klas. De eerste die ooit inlogt, zet haar klaar.
+async function openClass() {
+  const place = fire.at(`classes/${CLASS}`), there = async () => (await fire.get(place)).exists();
+  if (await there()) return;
+  try { await fire.set(place, { name: 'Studeerklas', owner: uid }); } catch (error) { if (!await there()) throw error; } // iemand anders was net sneller
 }
-export async function findClass(text) {
-  const found = CODE.test(text) ? (await fire.get(fire.at(`classes/${text}`))).val() : null;
-  if (!found) throw Object.assign(new Error('klas'), { code: 'no-class' });
-  return { code: text, name: found.name };
-}
-export function enter(next, record, onPeople, onCheer, onChat) {
+export async function enter(record, onPeople, onCheer, onChat) {
+  await openClass();
   stop?.();
-  code = next;
+  code = CLASS;
   publish(record);
   const people = fire.onValue(fire.at(`people/${code}`), (snap) => {
     onPeople(Object.entries(snap.val() ?? {}).map(([id, entry]) => ({ ...entry, id, look: cleanLook(parse(entry.look)), home: cleanHome(parse(entry.home)) })));
@@ -122,7 +117,7 @@ export async function removeAccount(password) {
   await fire.auth.deleteUser(fire.login.currentUser);
   uid = null;
 }
-export async function leave() {
+async function leave() {
   stop?.();
   const old = code;
   stop = code = last = null;

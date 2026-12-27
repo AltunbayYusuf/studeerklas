@@ -23,7 +23,7 @@ function h(tag, props = {}, ...kids) {
 
 // --- Bewaren ---
 const KEY = 'studeerklas';
-const fresh = () => ({ v: 1, at: 0, name: '', look: structuredClone(START_LOOK), home: structuredClone(START_HOME), owned: { 'huis-bed': 1, 'huis-plant': 1 }, coins: 0, earned: true, total: 0, day: null, week: null, session: null, room: 'klas', goal: 25, how: 'schrijven', subject: '', strict: matchMedia('(pointer: coarse)').matches, seat: null, group: null, days: {}, subjects: {}, medals: {}, cheered: 0, early: false, dayGoal: 60, goalPaid: '', rest: null, chatAt: 0 });
+const fresh = () => ({ v: 1, at: 0, name: '', look: structuredClone(START_LOOK), home: structuredClone(START_HOME), owned: { 'huis-bed': 1, 'huis-plant': 1 }, coins: 0, earned: true, total: 0, day: null, week: null, session: null, room: 'klas', goal: 25, how: 'schrijven', subject: '', strict: matchMedia('(pointer: coarse)').matches, seat: null, days: {}, subjects: {}, medals: {}, cheered: 0, early: false, dayGoal: 60, goalPaid: '', rest: null, chatAt: 0 });
 function read(text) {
   try {
     const found = JSON.parse(text);
@@ -57,7 +57,7 @@ function everyone() {
   return [{ ...card(), id: myId(), me: true }, ...others.filter(({ id }) => id !== myId())];
 }
 const inRoom = (room) => everyone().filter((person) => study.isHere(person, net.now()) && person.on.room === room);
-const announce = () => { if (state.group && net.uid) net.publish(card()); };
+const announce = () => { if (net.uid) net.publish(card()); };
 
 const stage = new Stage($('canvas'), $('tags'));
 stage.now = net.now;
@@ -238,7 +238,7 @@ async function say(input) {
   state.chatAt = now;
   draft = input.value = '';
   tick();
-  if (state.group && net.uid) {
+  if (net.uid) {
     try { await net.sendChat(text); } catch (error) {
       state.chatAt = before;
       draft = input.value = text;
@@ -286,7 +286,6 @@ function studyView() {
     h('div', {}, h('span', { class: 'label' }, 'Hoe lang?'), choose(study.GOALS.map((n) => [n, n ? `${n} min` : 'Vrij']), state.goal, (n) => { state.goal = n; save(); render(); })),
     h('button', { class: 'main', id: 'start', onclick: () => begin() }, 'Begin met studeren'),
     h('p', { class: 'note' }, 'Of tik in de klas op een vrije stoel: je mannetje loopt binnen, gaat zitten en je tijd begint.'),
-    net.online && !state.group && h('div', { class: 'block' }, h('p', {}, 'Je zit nog niet in een klas met je vrienden.'), h('button', { class: 'side', onclick: () => go('rang') }, 'Maak een klas of doe mee')),
     ...list,
     h('div', {}, h('label', { class: 'label', for: 'subject' }, 'Wat studeer je?'), subject),
     h('div', {}, h('span', { class: 'label' }, 'Wat doet je mannetje?'), choose([['schrijven', 'Schrijven'], ['typen', 'Laptop'], ['lezen', 'Lezen']], state.how, (how) => { state.how = how; save(); render(); })),
@@ -492,10 +491,10 @@ let span = 'week', rankKey = '';
 function rankView() {
   rankKey = '';
   return [
-    h('div', { class: 'row' }, h('h1', { class: 'grow' }, state.group ? state.group.name : 'Ranglijst')),
+    h('div', { class: 'row' }, h('h1', { class: 'grow' }, 'Ranglijst')),
     choose([['day', 'Vandaag'], ['week', 'Deze week'], ['total', 'Altijd']], span, (next) => { span = next; render(); }),
     h('ul', { class: 'list rank', id: 'rank' }),
-    groupBlock(),
+    inviteBlock(),
   ];
 }
 function showRanking(now) {
@@ -512,28 +511,12 @@ function showRanking(now) {
     $('rank').querySelector(`[data-bar="${id}"]`).style.width = `${seconds / most * 100}%`;
   }
 }
-const link = () => `${location.origin}${location.pathname}#${state.group.code}`;
 async function copy(text, done) { try { await navigator.clipboard.writeText(text); toast(done); } catch { toast(text); } }
-function groupBlock() {
-  if (!net.online) return h('div', { class: 'block' }, h('h2', {}, 'Dit is de proefversie'), h('p', {}, 'In de online versie maak je een klas met een code, en zie je hier je vrienden.'));
-  if (state.group) return h('div', { class: 'block' }, h('h2', {}, 'Nodig je vrienden uit'), h('p', { class: 'code', id: 'code' }, state.group.code), h('div', { class: 'row' }, h('button', { class: 'side grow', onclick: () => copy(link(), 'De link is gekopieerd.') }, 'Kopieer link'), h('button', { class: 'side', onclick: () => ask(`${state.group.name} verlaten?`, [h('p', {}, 'Je houdt je tijd, munten en huis. Met de code kun je later terug.')], [['Blijf'], ['Verlaat', async () => { await net.leave(); others = []; talk = []; state.group = null; save(); render(); }, true]]) }, 'Verlaat')));
-  const code = h('input', { type: 'text', id: 'join-code', maxlength: 6, autocapitalize: 'characters', autocomplete: 'off', placeholder: 'Code van 6 tekens' });
-  const name = h('input', { type: 'text', id: 'class-name', maxlength: 24, autocomplete: 'off', placeholder: 'Naam van je klas' });
-  return h('div', { class: 'block' }, h('h2', {}, 'Studeer met je vrienden'),
-    h('form', { class: 'row', onsubmit: (event) => { event.preventDefault(); joinClass(code.value.trim().toUpperCase()); } }, h('label', { class: 'grow', 'aria-label': 'Klascode' }, code), h('button', { class: 'side' }, 'Doe mee')),
-    h('form', { class: 'row', onsubmit: async (event) => { event.preventDefault(); if (!name.value.trim()) return name.focus(); try { setClass(await net.createClass(name.value.trim())); } catch (error) { toast(net.message(error)); } } }, h('label', { class: 'grow', 'aria-label': 'Naam van je klas' }, name), h('button', { class: 'side' }, 'Maak klas')));
+function inviteBlock() {
+  if (!net.online) return h('div', { class: 'block' }, h('h2', {}, 'Dit is de proefversie'), h('p', {}, 'In de online versie studeer je samen met je vrienden in één klas.'));
+  return h('div', { class: 'block' }, h('h2', {}, 'Nodig je vrienden uit'), h('p', {}, 'Iedereen met de link komt in deze klas.'), h('button', { class: 'side', onclick: () => copy(location.origin + location.pathname, 'De link is gekopieerd.') }, 'Kopieer link'));
 }
-async function joinClass(code) {
-  try { setClass(await net.findClass(code)); toast(`Welkom in ${state.group.name}.`); } catch (error) { toast(net.message(error)); }
-}
-async function setClass(group) {
-  if (state.group && state.group.code !== group.code) await net.leave();
-  state.group = group;
-  save();
-  openClass();
-  render();
-}
-const openClass = () => net.enter(state.group.code, card(), (people) => { others = people; tick(); }, cheered, (messages) => { talk = messages; tick(); });
+const openClass = () => net.enter(card(), (people) => { others = people; tick(); }, cheered, (messages) => { talk = messages; tick(); }).catch((error) => { console.error(error); toast(net.message(error)); });
 async function logOut() {
   if (state.session) study.finish(state, net.now());
   clearTimeout(saving);
@@ -554,7 +537,7 @@ function newView() {
   return [
     h('h1', {}, 'Maak je mannetje'),
     h('div', {}, h('label', { class: 'label', for: 'name' }, 'Hoe heet je?'), name),
-    h('button', { class: 'main', id: 'ready', disabled: !state.name.trim(), onclick: () => { state.name = state.name.trim().slice(0, 16); state.ready = true; save(); if (state.group) openClass(); go('klas'); fromLink(); } }, 'Naar de klas'),
+    h('button', { class: 'main', id: 'ready', disabled: !state.name.trim(), onclick: () => { state.name = state.name.trim().slice(0, 16); state.ready = true; save(); if (net.uid) openClass(); go('klas'); } }, 'Naar de klas'),
     ...lookPanel(),
     h('p', { class: 'note' }, 'Met studeren verdien je munten: elke minuut één. Daarmee koop je kleren, emotes en meubels.'),
   ];
@@ -579,18 +562,12 @@ function loginView() {
 }
 const VIEWS = { laden: () => [h('p', { class: 'wait' }, 'De klas gaat open…')], login: loginView, nieuw: newView, klas: studyView, ik: lookView, huis: homeView, voort: progressView, rang: rankView };
 
-// Een link met een klascode brengt je meteen bij je vrienden.
-function fromLink() {
-  const code = location.hash.slice(1).toUpperCase();
-  if (net.online && net.CODE.test(code) && state.group?.code !== code) joinClass(code);
-}
 async function enterApp() {
   const found = read(await net.loadSave());
   if (found && (found.at > state.at || !state.ready)) state = found;
   resumeSession();
-  if (state.ready && state.group && net.uid) openClass();
+  if (state.ready && net.uid) openClass();
   go(state.ready ? 'klas' : 'nieuw');
-  if (state.ready) fromLink();
 }
 // Na herladen staat een sessie op pauze, behalve als weggaan mag.
 function resumeSession() {
@@ -600,7 +577,6 @@ function resumeSession() {
     session.done = session.banked;
   }
 }
-addEventListener('hashchange', () => { if (state.ready) fromLink(); });
 
 if (net.online) {
   navigator.serviceWorker?.register('sw.js').catch((error) => console.error(error));
