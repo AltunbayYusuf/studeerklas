@@ -55,7 +55,7 @@ const card = () => ({
   ...(state.day && { day: state.day }), ...(state.week && { week: state.week }), ...(myEmote && { emote: myEmote }),
   ...(state.session && { on: { ...pickSession(state.session), pause: state.session.since === null } }),
 });
-const pickSession = ({ room, goal, how, subject, seat, since, done, banked }) => ({ room, goal, how, subject, seat, since: since ?? 0, done, banked });
+const pickSession = ({ room, goal, how, subject, seat, since, pausedAt, done, banked }) => ({ room, goal, how, subject, seat, since: since ?? pausedAt ?? 0, done, banked });
 function everyone() {
   return [{ ...card(), id: myId(), me: true }, ...others.filter(({ id }) => id !== myId())];
 }
@@ -140,6 +140,10 @@ function tick() {
   const now = net.now();
   if (state.rest && now >= state.rest) { state.rest = null; save(); chime(); toast('Je pauze is voorbij. Klaar voor de volgende ronde?'); if (view === 'klas') return render(); }
   if ($('rest')) $('rest').textContent = study.clock(Math.max(0, (state.rest - now) / 1000));
+  if (state.session?.since === null) {
+    state.session.pausedAt ??= now;
+    if (!study.pauseLeft(state.session, now)) return stop(true);
+  }
   if (state.session && state.session.since !== null) {
     const people = Math.max(1, study.crew(everyone(), now));
     if (people !== together) {
@@ -176,7 +180,7 @@ function tick() {
   if (state.session && $('clock')) {
     const { session } = state, spent = study.elapsed(session, now);
     $('clock').textContent = study.clock(session.goal ? session.goal * 60 - spent : spent);
-    $('clock-note').textContent = session.since === null ? 'Pauze' : session.goal ? `van ${study.spoken(session.goal * 60)}` : 'vrij studeren';
+    $('clock-note').textContent = session.since === null ? `Pauze, nog ${study.clock(study.pauseLeft(session, now))}` : session.goal ? `van ${study.spoken(session.goal * 60)}` : 'vrij studeren';
   }
 }
 setInterval(() => {
@@ -305,7 +309,7 @@ function studyView() {
         h('button', { class: 'side grow', id: 'pause', onclick: togglePause }, paused ? 'Ga verder' : 'Pauze'),
         h('button', { class: `side grow${emotesOpen ? ' on' : ''}`, 'aria-expanded': String(emotesOpen), onclick: () => { emotesOpen = !emotesOpen; chatOpen = false; render(); } }, 'Emotes'),
         h('button', { class: `side grow${chatOpen ? ' on' : ''}`, 'aria-expanded': String(chatOpen), onclick: () => { chatOpen = !chatOpen; emotesOpen = false; render(); } }, 'Chat'),
-        h('button', { class: 'side grow', id: 'stop', onclick: () => ask('Stoppen met studeren?', [h('p', {}, 'De minuten tot nu toe en je munten blijven van jou.')], [['Blijf studeren'], ['Stop', stop, true]]) }, 'Stop')),
+        h('button', { class: 'side grow', id: 'stop', onclick: () => ask('Stoppen met studeren?', [h('p', {}, 'De minuten tot nu toe en je munten blijven van jou.')], [['Blijf studeren'], ['Stop', () => stop(), true]]) }, 'Stop')),
       emotesOpen && h('div', { class: 'emotes' }, ofKind('emote').filter(owns).map((entry) => h('button', { class: 'card', onclick: () => doEmote(entry.id) }, h('img', { alt: '', src: picture(entry, state.look) }), entry.name))),
       chatOpen && chatBlock(),
       ...list,
@@ -344,13 +348,14 @@ function togglePause() {
   if (state.session.since === null) { study.resume(state.session, net.now()); stayAwake(); } else { study.pause(state.session, net.now()); study.bank(state, net.now(), together); }
   save(); announce(); render();
 }
-function stop() {
+// late: je pauze duurde te lang.
+function stop(late = false) {
   const { goal } = state.session, result = study.finish(state, net.now(), together), won = study.rewards(state, net.now());
   awake?.release?.().catch(() => {});
   save(); announce(); render();
   if (result.reached || won.goal || won.medals.length) chime();
-  if (result.seconds < 60) return toast('Een sessie telt vanaf één minuut mee voor munten.');
-  ask(result.reached ? 'Doel gehaald!' : 'Goed gewerkt', [h('p', { class: 'big' }, study.spoken(result.seconds)), h('p', {}, ...coins(result.coins), result.bonus ? ` munten, met ${result.bonus} extra omdat je je doel haalde.` : ' munten verdiend.'), result.together > 0 && h('p', {}, `Daarvan ${result.together} door samen te studeren.`), ...prizes(won).map((text) => h('p', {}, text))], [result.reached ? [`${study.restAfter(goal)} min pauze`, () => { state.rest = net.now() + study.restAfter(goal) * 60_000; save(); render(); }] : ['Naar de winkel', () => go('ik')], ['Klaar', null, true]]);
+  if (result.seconds < 60) return toast(late ? 'Je zat een half uur op pauze, dus je bent uit de klas.' : 'Een sessie telt vanaf één minuut mee voor munten.');
+  ask(result.reached ? 'Doel gehaald!' : late ? 'Je bent uit de klas' : 'Goed gewerkt', [late && h('p', {}, 'Je zat een half uur op pauze. Je tijd en munten van daarvoor zijn van jou.'), h('p', { class: 'big' }, study.spoken(result.seconds)), h('p', {}, ...coins(result.coins), result.bonus ? ` munten, met ${result.bonus} extra omdat je je doel haalde.` : ' munten verdiend.'), result.together > 0 && h('p', {}, `Daarvan ${result.together} door samen te studeren.`), ...prizes(won).map((text) => h('p', {}, text))], [result.reached ? [`${study.restAfter(goal)} min pauze`, () => { state.rest = net.now() + study.restAfter(goal) * 60_000; save(); render(); }] : ['Naar de winkel', () => go('ik')], ['Klaar', null, true]]);
 }
 function doEmote(id) {
   myEmote = { id: id.slice(6), at: net.now() };
@@ -607,6 +612,7 @@ function resumeSession() {
   const { session } = state;
   if (session && session.since !== null && strict()) {
     session.since = null;
+    session.pausedAt = state.at; // toen was je hier voor het laatst
     session.done = session.banked;
   }
 }

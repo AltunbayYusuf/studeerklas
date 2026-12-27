@@ -128,12 +128,13 @@ async function leave() {
     await fire.remove(fire.at(`people/${old}/${uid}`));
   }
 }
-// Zet je eigen kaartje klaar voor de anderen. Valt je verbinding weg, dan ben je vanzelf niet meer in de klas.
+// Zet je eigen kaartje klaar voor de anderen. Valt je verbinding weg terwijl je studeert, dan ben je vanzelf niet meer in de klas.
 export function publish(record) {
   last = record;
   if (!code || !uid || !connected) return;
   const path = `people/${code}/${uid}`;
-  fire.onDisconnect(fire.at(`${path}/on`)).remove();
+  const gone = fire.onDisconnect(fire.at(`${path}/on`));
+  if (record.on?.pause) gone.cancel(); else gone.remove(); // op pauze houd je je stoel, zie isHere
   const { look, home, ...rest } = record;
   fire.set(fire.at(path), JSON.parse(JSON.stringify({ ...rest, look: JSON.stringify(look), home: JSON.stringify(home), seen: 0 }), (key, value) => (key === 'seen' ? fire.serverTimestamp() : value))).catch((error) => console.error(error));
 }

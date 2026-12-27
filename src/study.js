@@ -30,6 +30,7 @@ export const boostText = (people) => `×${String(boost(people)).replace('.', ','
 const POINTS = 240; // vier punten per seconde, zodat ook kwart munten precies tellen
 const MAX_FREE = 4 * 3600; // wie vergeet te stoppen, krijgt hoogstens vier uur
 export const STALE = 210_000; // zo lang mag iemand niets van zich laten horen
+export const PAUSE_MAX = 30 * 60_000; // wie langer op pauze staat, gaat uit de klas
 const limit = (session) => (session.goal ? session.goal * 60 : MAX_FREE);
 
 export function start({ room, goal, how, subject, seat }, now) {
@@ -41,11 +42,12 @@ export function elapsed(session, now) {
 }
 export const isDone = (session, now) => elapsed(session, now) >= limit(session);
 export function pause(session, now) {
-  if (session.since !== null) Object.assign(session, { done: elapsed(session, now), since: null });
+  if (session.since !== null) Object.assign(session, { done: elapsed(session, now), since: null, pausedAt: now });
 }
 export function resume(session, now) {
-  if (session.since === null) session.since = now;
+  if (session.since === null) Object.assign(session, { since: now, pausedAt: null });
 }
+export const pauseLeft = (session, now) => Math.max(0, session.pausedAt + PAUSE_MAX - now) / 1000;
 
 // Schrijft de tijd sinds de vorige keer bij. Elke volle minuut is een munt, maal wat samen studeren opbrengt.
 export function bank(state, now, people = 1) {
@@ -138,7 +140,8 @@ export function rewards(state, now) {
 }
 
 // Hoe lang iemand studeerde, met de lopende sessie erbij.
-export const isHere = (person, now) => Boolean(person.on) && now - person.seen < STALE;
+// Bij een pauze is since het begin van de pauze. Dan blijf je in de klas, ook met de app dicht, tot de pauze te lang duurt.
+export const isHere = (person, now) => Boolean(person.on) && (person.on.pause ? now - person.on.since < PAUSE_MAX : now - person.seen < STALE);
 export function sessionTime(on, now) {
   return elapsed({ goal: on.goal ?? 0, done: on.done ?? 0, since: on.pause ? null : on.since }, now);
 }

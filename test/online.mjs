@@ -72,8 +72,12 @@ assert.equal(await b.isDisabled('#send'), true);
 await b.click('#pause');
 await a.locator('#here').getByText('pauze').waitFor();
 await a.locator('#boost').getByText('Studeer je samen').waitFor(); // op pauze telt niet mee
-await b.context().close(); // weg zonder te stoppen: de server haalt je uit de klas
-await a.locator('#here').getByText('Bilal').waitFor({ state: 'detached' });
+const d = await join('Dina');
+await d.click('#start');
+await a.locator('#here').getByText('Dina').waitFor();
+await Promise.all([b.context().close(), d.context().close()]);
+await a.locator('#here').getByText('Dina').waitFor({ state: 'detached' }); // weg zonder te stoppen: de server haalt je uit de klas
+await a.locator('#here').getByText('Bilal').waitFor(); // op pauze houd je je stoel
 
 // Is de opslag van de browser leeg, dan komt alles terug van de server.
 await a.waitForTimeout(2000);

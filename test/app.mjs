@@ -93,6 +93,13 @@ await page.waitForSelector('#rest', { state: 'detached' });
 await page.evaluate(() => { const state = JSON.parse(localStorage.getItem('studeerklas')); state.coins += 100; localStorage.setItem('studeerklas', JSON.stringify(state)); }); // genoeg om te kopen
 await page.reload();
 await page.waitForSelector('#start');
+await page.click('#start'); // te lang op pauze: uit de klas
+await page.click('#pause');
+await page.clock.fastForward(29 * 60_000);
+await page.getByText('Pauze, nog').waitFor();
+await page.clock.fastForward(61_000);
+await page.getByText('dus je bent uit de klas').waitFor();
+await page.waitForSelector('#start');
 await page.getByRole('button', { name: 'Voortgang' }).click();
 await snap('5c-voortgang');
 await page.locator('#panel').evaluate((panel) => panel.scrollTo(0, 520));

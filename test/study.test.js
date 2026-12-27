@@ -21,6 +21,17 @@ test('een gehaald doel geeft een bonus en telt niet verder', () => {
   assert.equal(state.coins, 30);
   assert.equal(state.session, null);
 });
+test('na een half uur pauze ben je uit de klas, ook als je app dicht is', () => {
+  const state = fresh();
+  s.pause(state.session, T + 5 * MIN);
+  assert.equal(s.pauseLeft(state.session, T + 15 * MIN), 1200);
+  assert.equal(s.pauseLeft(state.session, T + 35 * MIN), 0);
+  const person = { on: { ...state.session, since: state.session.pausedAt, pause: true }, seen: T + 5 * MIN };
+  assert.equal(s.isHere(person, T + 34 * MIN), true);
+  assert.equal(s.isHere(person, T + 35 * MIN), false);
+  s.resume(state.session, T + 20 * MIN);
+  assert.equal(state.session.pausedAt, null);
+});
 test('elk aantal minuten mag, en een langer doel geeft nooit minder extra', () => {
   assert.deepEqual([25, 50, 90, 180].map(s.goalBonus), [5, 15, 30, 60]);
   for (let goal = 1; goal <= s.MAX_GOAL; goal++) assert.ok(s.goalBonus(goal) >= s.goalBonus(goal - 1));
