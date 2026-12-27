@@ -38,6 +38,14 @@ test('samen studeren levert meer munten op, maar niet meer tijd', () => {
   for (let n = 21; n <= 30; n++) s.bank(state, T + n * MIN); // de ander is weg
   assert.deepEqual(s.finish(state, T + 30 * MIN), { seconds: 1800, coins: 35, bonus: 0, together: 5, reached: false });
 });
+test('een vroege vogel studeert in de ochtend, niet in de nacht', () => {
+  for (const [hour, early] of [[1, undefined], [4, undefined], [6, true], [9, undefined]]) {
+    const at = new Date(2026, 11, 23, hour, 10).getTime(), state = fresh();
+    state.session.since = at;
+    s.bank(state, at + MIN);
+    assert.equal(state.early, early);
+  }
+});
 test('na een lang gat telt de multiplier niet', () => {
   const state = fresh(0);
   s.bank(state, T + 60 * MIN, 5);

@@ -62,7 +62,8 @@ export function bank(state, now, people = 1) {
   state.subjects[subject] = (state.subjects[subject] ?? 0) + extra;
   const names = Object.keys(state.subjects);
   if (names.length > 30) delete state.subjects[names.filter((name) => name !== subject).sort((a, b) => state.subjects[a] - state.subjects[b])[0]];
-  if (new Date(now).getHours() < 8) state.early = true;
+  const hour = new Date(now).getHours();
+  if (hour >= 5 && hour < 8) state.early = true; // wie 's nachts nog bezig is, is geen vroege vogel
   state.total += extra;
   const before = session.points ?? session.banked * 4;
   session.points = before + extra * 4 * (extra * 1000 > STALE ? 1 : boost(people)); // na een lang gat weten we niet wie er was
@@ -120,7 +121,7 @@ export const MEDALS = [
   ['reeks7', 'Volle week', 'Studeer 7 dagen op rij', 100, (s, now) => streak(s.days, now) >= 7],
   ['reeks30', 'Onstopbaar', 'Studeer 30 dagen op rij', 500, (s, now) => streak(s.days, now) >= 30],
   ['dag4', 'Marathon', 'Studeer 4 uur op één dag', 80, (s) => most(s.days) >= 4 * HOUR],
-  ['vroeg', 'Vroege vogel', 'Studeer voor 8 uur', 40, (s) => Boolean(s.early)],
+  ['vroeg', 'Vroege vogel', 'Studeer tussen 5 en 8 uur in de ochtend', 40, (s) => Boolean(s.early)],
   ['vakken', 'Alleskunner', 'Studeer 3 verschillende vakken', 30, (s) => Object.keys(s.subjects).filter((name) => name !== 'Zonder vak').length >= 3],
   ['stijl', 'Stijlicoon', 'Koop 5 kledingstukken', 0, (s) => count(s.owned, (id) => /^(top|hat|eyes)-/.test(id)) >= 5],
   ['huis', 'Binnenhuisarchitect', 'Heb 8 meubels', 0, (s) => count(s.owned, (id) => id.startsWith('huis-')) >= 8],
