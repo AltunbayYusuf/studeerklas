@@ -38,6 +38,8 @@ await page.getByText('Hier is nog niemand').waitFor();
 assert.equal((await saved()).coins, 0);
 await snap('2-klas');
 await page.fill('#subject', 'Wiskunde');
+assert.equal(await page.locator('#strict').count(), 0); // op een gsm valt er niets uit te zetten
+await page.getByText('Verlaat je de app').waitFor();
 await page.fill('#minutes', '37');
 await page.locator('#minutes').blur();
 assert.equal((await saved()).goal, 37);

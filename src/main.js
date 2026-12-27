@@ -23,7 +23,7 @@ function h(tag, props = {}, ...kids) {
 
 // --- Bewaren ---
 const KEY = 'studeerklas';
-const fresh = () => ({ v: 1, at: 0, name: '', look: structuredClone(START_LOOK), home: structuredClone(START_HOME), owned: { 'huis-bed': 1, 'huis-plant': 1 }, coins: 0, earned: true, total: 0, day: null, week: null, session: null, room: 'klas', goal: 25, how: 'schrijven', subject: '', strict: matchMedia('(pointer: coarse)').matches, seat: null, days: {}, subjects: {}, medals: {}, cheered: 0, early: false, dayGoal: 60, goalPaid: '', rest: null, chatAt: 0 });
+const fresh = () => ({ v: 1, at: 0, name: '', look: structuredClone(START_LOOK), home: structuredClone(START_HOME), owned: { 'huis-bed': 1, 'huis-plant': 1 }, coins: 0, earned: true, total: 0, day: null, week: null, session: null, room: 'klas', goal: 25, how: 'schrijven', subject: '', strict: false, seat: null, days: {}, subjects: {}, medals: {}, cheered: 0, early: false, dayGoal: 60, goalPaid: '', rest: null, chatAt: 0 });
 function read(text) {
   try {
     const found = JSON.parse(text);
@@ -34,6 +34,9 @@ function read(text) {
     return known;
   } catch { return null; }
 }
+// Op een gsm staat je tijd altijd stil als je weggaat. Op een computer kies je zelf, want daar studeer je vaak met andere vensters.
+const phone = matchMedia('(pointer: coarse)').matches;
+const strict = () => phone || state.strict;
 let state = (() => { try { return read(localStorage.getItem(KEY)); } catch { return null; } })() ?? fresh();
 let saving = null;
 function save() {
@@ -317,7 +320,8 @@ function studyView() {
     ...list,
     h('div', {}, h('label', { class: 'label', for: 'subject' }, 'Wat studeer je?'), subject),
     h('div', {}, h('span', { class: 'label' }, 'Wat doet je mannetje?'), choose([['schrijven', 'Schrijven'], ['typen', 'Laptop'], ['lezen', 'Lezen']], state.how, (how) => { state.how = how; save(); render(); })),
-    h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'strict', checked: state.strict, onchange: (event) => { state.strict = event.target.checked; save(); } }), h('span', {}, 'Pauzeer mijn tijd als ik deze app verlaat')),
+    phone ? h('p', { class: 'note' }, 'Verlaat je de app of vergrendel je je scherm, dan staat je tijd stil.')
+      : h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'strict', checked: state.strict, onchange: (event) => { state.strict = event.target.checked; save(); } }), h('span', {}, 'Pauzeer mijn tijd als ik deze app verlaat')),
     chatBlock(),
     h('p', { class: 'note' }, 'Tip voor iPhone: zet ook een Focus aan via Instellingen, dan krijg je geen meldingen. Laat dit scherm open terwijl je studeert.'),
   ];
@@ -359,7 +363,7 @@ let leftAt = null;
 document.addEventListener('visibilitychange', () => {
   const { session } = state, now = net.now();
   if (document.hidden) {
-    if (session && session.since !== null && state.strict) { leftAt = now; study.pause(session, now); study.bank(state, now, together); save(); announce(); }
+    if (session && session.since !== null && strict()) { leftAt = now; study.pause(session, now); study.bank(state, now, together); save(); announce(); }
     return;
   }
   if (session) stayAwake();
@@ -601,7 +605,7 @@ async function enterApp() {
 // Na herladen staat een sessie op pauze, behalve als weggaan mag.
 function resumeSession() {
   const { session } = state;
-  if (session && session.since !== null && state.strict) {
+  if (session && session.since !== null && strict()) {
     session.since = null;
     session.done = session.banked;
   }
