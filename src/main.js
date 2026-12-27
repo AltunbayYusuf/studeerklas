@@ -23,7 +23,7 @@ function h(tag, props = {}, ...kids) {
 
 // --- Bewaren ---
 const KEY = 'studeerklas';
-const fresh = () => ({ v: 1, at: 0, name: '', look: structuredClone(START_LOOK), home: structuredClone(START_HOME), owned: { 'huis-bed': 1, 'huis-plant': 1 }, coins: 0, earned: true, total: 0, day: null, week: null, session: null, room: 'klas', goal: 25, how: 'schrijven', subject: '', strict: false, seat: null, days: {}, subjects: {}, medals: {}, cheered: 0, early: false, dayGoal: 60, goalPaid: '', rest: null, chatAt: 0 });
+const fresh = () => ({ v: 1, at: 0, name: '', look: structuredClone(START_LOOK), home: structuredClone(START_HOME), owned: { 'huis-bed': 1, 'huis-plant': 1 }, coins: 0, earned: true, total: 0, day: null, week: null, session: null, room: 'klas', goal: 25, how: 'schrijven', subject: '', full: true, seat: null, days: {}, subjects: {}, medals: {}, cheered: 0, early: false, dayGoal: 60, goalPaid: '', rest: null, chatAt: 0 });
 function read(text) {
   try {
     const found = JSON.parse(text);
@@ -34,9 +34,7 @@ function read(text) {
     return known;
   } catch { return null; }
 }
-// Op een gsm staat je tijd altijd stil als je weggaat. Op een computer kies je zelf, want daar studeer je vaak met andere vensters.
 const phone = matchMedia('(pointer: coarse)').matches;
-const strict = () => phone || state.strict;
 let state = (() => { try { return read(localStorage.getItem(KEY)); } catch { return null; } })() ?? fresh();
 let saving = null;
 function save() {
@@ -324,8 +322,8 @@ function studyView() {
     ...list,
     h('div', {}, h('label', { class: 'label', for: 'subject' }, 'Wat studeer je?'), subject),
     h('div', {}, h('span', { class: 'label' }, 'Wat doet je mannetje?'), choose([['schrijven', 'Schrijven'], ['typen', 'Laptop'], ['lezen', 'Lezen']], state.how, (how) => { state.how = how; save(); render(); })),
-    phone ? h('p', { class: 'note' }, 'Verlaat je de app of vergrendel je je scherm, dan staat je tijd stil.')
-      : h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'strict', checked: state.strict, onchange: (event) => { state.strict = event.target.checked; save(); } }), h('span', {}, 'Pauzeer mijn tijd als ik deze app verlaat')),
+    h('p', { class: 'note' }, phone ? 'Verlaat je de app of vergrendel je je scherm, dan staat je tijd stil.' : 'Ga je naar een ander tabblad, dan staat je tijd stil.'),
+    !phone && h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'full', checked: state.full, onchange: (event) => { state.full = event.target.checked; save(); } }), h('span', {}, 'Studeer in volledig scherm. Ga je eruit, dan staat je tijd stil')),
     chatBlock(),
     h('p', { class: 'note' }, 'Tip voor iPhone: zet ook een Focus aan via Instellingen, dan krijg je geen meldingen. Laat dit scherm open terwijl je studeert.'),
   ];
@@ -338,20 +336,21 @@ function begin(seat = study.freeSeat(new Set(stage.seats.values()), stage.room.s
   together = 1;
   state.session = study.start({ room: state.room, goal: state.goal, how: state.how, subject: state.subject.trim(), seat }, net.now());
   emotesOpen = chatOpen = false;
-  save(); announce(); stayAwake(); render();
+  save(); announce(); stayAwake(); fillScreen(); render();
 }
 function moveTo(seat) {
   state.seat = state.session.seat = seat;
   save(); announce(); tick();
 }
 function togglePause() {
-  if (state.session.since === null) { study.resume(state.session, net.now()); stayAwake(); } else { study.pause(state.session, net.now()); study.bank(state, net.now(), together); }
+  if (state.session.since === null) { study.resume(state.session, net.now()); stayAwake(); fillScreen(); } else { study.pause(state.session, net.now()); study.bank(state, net.now(), together); }
   save(); announce(); render();
 }
 // late: je pauze duurde te lang.
 function stop(late = false) {
   const { goal } = state.session, result = study.finish(state, net.now(), together), won = study.rewards(state, net.now());
   awake?.release?.().catch(() => {});
+  if (inFull()) document.exitFullscreen().catch(() => {});
   save(); announce(); render();
   if (result.reached || won.goal || won.medals.length) chime();
   if (result.seconds < 60) return toast(late ? 'Je zat een half uur op pauze, dus je bent uit de klas.' : 'Een sessie telt vanaf één minuut mee voor munten.');
@@ -364,21 +363,40 @@ function doEmote(id) {
 }
 
 // Wie de app verlaat, staat stil. Kom je snel terug, dan loopt de tijd vanzelf verder.
-let leftAt = null;
-document.addEventListener('visibilitychange', () => {
+let leftAt = null, filled = false; // filled: deze sessie draait in volledig scherm
+const inFull = () => Boolean(document.fullscreenElement);
+function fillScreen() {
+  filled = false;
+  if (!phone && state.full) document.documentElement.requestFullscreen?.().catch((error) => console.warn(error)); // lukt het niet, dan studeer je gewoon in het venster
+}
+function hold(now) {
+  const { session } = state;
+  if (!session || session.since === null) return false;
+  study.pause(session, now); study.bank(state, now, together); save(); announce();
+  return true;
+}
+function away() {
+  const now = net.now();
+  if (hold(now)) leftAt = now;
+}
+function back() {
   const { session } = state, now = net.now();
-  if (document.hidden) {
-    if (session && session.since !== null && strict()) { leftAt = now; study.pause(session, now); study.bank(state, now, together); save(); announce(); }
-    return;
-  }
   if (session) stayAwake();
   if (leftAt !== null && session) {
-    const gone = Math.round((now - leftAt) / 1000);
-    if (gone < 60) { study.resume(session, now); toast(`Je was ${gone} s weg. Die tijd telt niet mee.`); } else toast(`Je was ${study.spoken(gone)} weg. Je tijd staat op pauze.`);
+    const gone = Math.round((now - leftAt) / 1000), stay = filled && !inFull();
+    if (gone < 60 && !stay) { study.resume(session, now); toast(`Je was ${gone} s weg. Die tijd telt niet mee.`); } else toast(`Je was ${gone < 60 ? `${gone} s` : study.spoken(gone)} weg. Je tijd staat op pauze.`);
     save(); announce(); render();
   }
   leftAt = null;
+}
+document.addEventListener('visibilitychange', () => (document.hidden ? away() : back()));
+document.addEventListener('fullscreenchange', () => {
+  if (inFull()) { filled = true; return; }
+  if (filled && hold(net.now())) { toast('Je ging uit volledig scherm. Je tijd staat op pauze.'); render(); }
 });
+// In volledig scherm telt ook een ander venster ervoor als weggaan. Even wachten, want de focus springt soms kort weg.
+addEventListener('blur', () => { if (inFull()) setTimeout(() => { if (inFull() && !document.hasFocus()) away(); }, 300); });
+addEventListener('focus', () => { if (!document.hidden && leftAt !== null) back(); });
 
 // --- Mannetje en winkel ---
 const LOOK_TABS = [['hair', 'Haar'], ['skin', 'Huid'], ['top', 'Kleren'], ['hat', 'Hoofd'], ['eyes', 'Bril'], ['emote', 'Emotes']];
@@ -607,10 +625,10 @@ async function enterApp() {
   if (state.ready && net.uid) openClass();
   go(state.ready ? 'klas' : 'nieuw');
 }
-// Na herladen staat een sessie op pauze, behalve als weggaan mag.
+// Na herladen staat een sessie op pauze.
 function resumeSession() {
   const { session } = state;
-  if (session && session.since !== null && strict()) {
+  if (session && session.since !== null) {
     session.since = null;
     session.pausedAt = state.at; // toen was je hier voor het laatst
     session.done = session.banked;

@@ -38,7 +38,7 @@ await page.getByText('Hier is nog niemand').waitFor();
 assert.equal((await saved()).coins, 0);
 await snap('2-klas');
 await page.fill('#subject', 'Wiskunde');
-assert.equal(await page.locator('#strict').count(), 0); // op een gsm valt er niets uit te zetten
+assert.equal(await page.locator('#full').count(), 0); // op een gsm valt er niets uit te zetten
 await page.getByText('Verlaat je de app').waitFor();
 await page.fill('#minutes', '37');
 await page.locator('#minutes').blur();
@@ -69,7 +69,7 @@ await page.locator('#talk .mine').waitFor();
 assert.equal(await page.isDisabled('#send'), true);
 await page.clock.runFor(4500);
 await snap('4b-chat');
-const hide = (hidden) => page.evaluate((value) => { Object.defineProperty(document, 'hidden', { value, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }, hidden);
+const hide = (hidden, on = page) => on.evaluate((value) => { Object.defineProperty(document, 'hidden', { value, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }, hidden);
 await hide(true); // kort weg: de tijd staat stil en loopt daarna verder
 await page.clock.fastForward(40_000);
 await hide(false);
@@ -131,6 +131,40 @@ assert.equal((await saved()).coins, 45);
 assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
 await page.setViewportSize({ width: 1280, height: 780 });
 await snap('11-breed');
+
+// Op een laptop: volledig scherm, en pauze bij een ander tabblad, een ander venster of Escape.
+const wide = await (await browser.newContext({ viewport: { width: 1280, height: 760 } })).newPage();
+wide.setDefaultTimeout(12_000);
+wide.on('pageerror', (error) => errors.push(error.message));
+await wide.goto('http://localhost:4101/');
+await wide.fill('#name', 'Lena');
+await wide.click('#ready');
+await wide.click('#start');
+await wide.waitForFunction(() => document.fullscreenElement);
+const resting = () => wide.getByRole('button', { name: 'Ga verder' }).waitFor();
+const running = () => wide.getByRole('button', { name: 'Pauze', exact: true }).waitFor();
+const focus = (on) => wide.evaluate((value) => { document.hasFocus = () => value; dispatchEvent(new Event(value ? 'focus' : 'blur')); }, on);
+await focus(false);
+await wide.waitForFunction(() => /Pauze/.test(document.getElementById('clock-note').textContent));
+await focus(true);
+await running(); // kort weg en nog in volledig scherm: loopt vanzelf verder
+await wide.evaluate(() => document.exitFullscreen());
+await wide.getByText('Je ging uit volledig scherm').waitFor();
+await resting();
+await wide.click('#pause');
+await wide.waitForFunction(() => document.fullscreenElement);
+await running();
+await wide.click('#stop');
+await wide.locator('#dialog').getByRole('button', { name: 'Stop', exact: true }).click();
+await wide.waitForFunction(() => !document.fullscreenElement);
+await wide.locator('#full').uncheck();
+await wide.click('#start');
+await running();
+assert.equal(await wide.evaluate(() => Boolean(document.fullscreenElement)), false);
+await hide(true, wide); // ook zonder volledig scherm telt een ander tabblad als weggaan
+await wide.waitForFunction(() => /Pauze/.test(document.getElementById('clock-note').textContent));
+await hide(false, wide);
+await running();
 assert.deepEqual(errors, []);
 console.log('app ok');
 await browser.close();
