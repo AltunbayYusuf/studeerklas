@@ -88,7 +88,7 @@ let awake = null;
 const stayAwake = async () => { try { awake = await navigator.wakeLock?.request('screen'); } catch { awake = null; } };
 function ask(title, body, buttons) {
   const dialog = $('dialog');
-  dialog.replaceChildren(h('h1', { id: 'dialog-title' }, title), ...body, h('div', { class: 'row' }, buttons.map(([text, action, main]) => h('button', { class: `${main ? 'main' : 'side'} grow`, onclick: () => { dialog.close(); action?.(); } }, text))));
+  dialog.replaceChildren(h('h1', { id: 'dialog-title' }, title), ...body.filter(Boolean), h('div', { class: 'row' }, buttons.map(([text, action, main]) => h('button', { class: `${main ? 'main' : 'side'} grow`, onclick: () => { dialog.close(); action?.(); } }, text))));
   if (!dialog.open) dialog.showModal();
 }
 const face = (person) => h('img', { alt: '', src: picture(item(person.look.hair), person.look) });
@@ -131,15 +131,23 @@ function top(busy) {
 }
 
 // --- Elke seconde: tijden, camera en lijsten ---
+let together = 1; // met hoeveel mensen je nu studeert, jij erbij
 let ticks = 0, lowerId = null, listKey = '';
 function tick() {
   const now = net.now();
   if (state.rest && now >= state.rest) { state.rest = null; save(); chime(); toast('Je pauze is voorbij. Klaar voor de volgende ronde?'); if (view === 'klas') return render(); }
   if ($('rest')) $('rest').textContent = study.clock(Math.max(0, (state.rest - now) / 1000));
   if (state.session && state.session.since !== null) {
+    const people = Math.max(1, study.crew(everyone(), now));
+    if (people !== together) {
+      study.bank(state, now, together); // tot hier gold de vorige multiplier
+      if (study.boost(people) > study.boost(together)) toast(`Jullie studeren met ${people}. Je munten gaan nu ${study.boostText(people)}.`);
+      together = people;
+      save();
+    }
     if (study.isDone(state.session, now)) return stop();
     if (study.elapsed(state.session, now) - state.session.banked >= 60) {
-      study.bank(state, now);
+      study.bank(state, now, together);
       celebrate(study.rewards(state, now));
       save();
       announce();
@@ -149,7 +157,7 @@ function tick() {
   if (view === 'klas') {
     const here = inRoom(state.room);
     stage.showRoom(state.room);
-    stage.setPeople(here.map((person) => ({ id: person.id, look: person.look, how: person.on.how, paused: person.on.pause, emote: person.emote, name: person.name, me: person.me, time: person.on.pause ? 'pauze' : study.clock(study.sessionTime(person.on, now)), seat: person.on.seat, arrived: arrived(person.on, now) })), !state.session);
+    stage.setPeople(here.map((person) => ({ id: person.id, look: person.look, how: person.on.how, paused: person.on.pause, emote: person.emote, name: person.name, me: person.me, time: person.on.pause ? 'pauze' : `${study.clock(study.sessionTime(person.on, now))}${person.on.goal ? ` / ${person.on.goal}m` : ''}`, seat: person.on.seat, arrived: arrived(person.on, now) })), !state.session);
     const mine = stage.seats.get(myId()); // koos iemand op hetzelfde moment jouw stoel, dan schuif jij misschien op
     if (state.session && mine !== undefined && mine !== state.session.seat) { state.session.seat = mine; save(); announce(); }
     const all = everyone(), sum = all.reduce((total, person) => total + study.timeOf(person, 'day', now), 0);
@@ -165,7 +173,7 @@ function tick() {
   if (state.session && $('clock')) {
     const { session } = state, spent = study.elapsed(session, now);
     $('clock').textContent = study.clock(session.goal ? session.goal * 60 - spent : spent);
-    $('clock-note').textContent = session.since === null ? 'Pauze' : session.goal ? `van ${session.goal} minuten` : 'vrij studeren';
+    $('clock-note').textContent = session.since === null ? 'Pauze' : session.goal ? `van ${study.spoken(session.goal * 60)}` : 'vrij studeren';
   }
 }
 setInterval(() => {
@@ -173,23 +181,35 @@ setInterval(() => {
   tick();
 }, 1000);
 
-const line = (person, extra, small, onclick) => h('button', { onclick }, extra, face(person), h('span', {}, h('b', {}, person.me ? `${person.name} (jij)` : person.name), small), h('span', { class: 'time', 'data-time': person.id }));
+const plan = ({ goal }) => (goal ? `van ${study.spoken(goal * 60)}` : 'vrij');
+const line = (person, extra, small, onclick, planned) => h('button', { onclick }, extra, face(person), h('span', {}, h('b', {}, person.me ? `${person.name} (jij)` : person.name), small), h('span', { class: 'time' }, h('span', { 'data-time': person.id }), planned && h('small', {}, planned)));
 function showHere(here, now) {
   const list = $('here');
   if (!list) return;
-  const key = JSON.stringify([state.room, here.map(({ id, look, on, name }) => [id, look, name, on.subject, on.pause])]);
+  const key = JSON.stringify([state.room, here.map(({ id, look, on, name }) => [id, look, name, on.subject, on.pause, on.goal])]);
   if (key !== listKey || !list.children.length) {
     listKey = key;
     $('here-title').textContent = here.length ? `Nu in ${PLACE[state.room]}` : 'Hier is nog niemand';
-    list.replaceChildren(...here.map((person) => h('li', { class: 'with' }, line(person, null, h('small', {}, person.on.pause ? 'pauze' : person.on.subject || person.on.how), () => stage.cut(person.id)), !person.me && cheerButton(person))));
+    list.replaceChildren(...here.map((person) => h('li', { class: 'with' }, line(person, null, h('small', {}, person.on.pause ? 'pauze' : person.on.subject || person.on.how), () => stage.cut(person.id), plan(person.on)), !person.me && cheerButton(person))));
   }
   for (const person of here) { const spot = list.querySelector(`[data-time="${CSS.escape(person.id)}"]`); if (spot) spot.textContent = study.clock(study.sessionTime(person.on, now)); }
+  showBoost(now);
+}
+// Wat samen studeren nu oplevert.
+function showBoost(now) {
+  const spot = $('boost'), busy = Boolean(state.session), others = study.crew(everyone().filter(({ me }) => !me), now), all = others + 1;
+  if (!spot) return;
+  const text = others === 0 ? `Studeer je samen met iemand, dan krijg je munten ${study.boostText(2)}.`
+    : busy ? `Jullie studeren met ${all}: munten ${study.boostText(all)}.`
+      : `${others === 1 ? 'Er studeert nu 1 iemand' : `Er studeren nu ${others} mensen`}. Doe mee en je krijgt munten ${study.boostText(all)}.`;
+  if (spot.textContent !== text) spot.textContent = text;
+  spot.classList.toggle('on', others > 0);
 }
 stage.onShot = (person) => { lowerId = person?.id ?? null; lowerThird(); };
 function lowerThird() {
   const person = lowerId && view === 'klas' ? inRoom(state.room).find(({ id }) => id === lowerId) : null;
   if (!person) return $('lower').replaceChildren();
-  $('lower').replaceChildren(h('div', { class: 'who' }, h('b', {}, person.name), h('span', {}, [person.on.pause ? 'pauze' : study.clock(study.sessionTime(person.on, net.now())), person.on.subject].filter(Boolean).join(', '))));
+  $('lower').replaceChildren(h('div', { class: 'who' }, h('b', {}, person.name), h('span', {}, [person.on.pause ? 'pauze' : `${study.clock(study.sessionTime(person.on, net.now()))} ${plan(person.on)}`, person.on.subject].filter(Boolean).join(', '))));
 }
 
 // --- Aanmoedigen ---
@@ -265,8 +285,16 @@ function showChat(now) {
 
 // --- Studeren ---
 let emotesOpen = false;
+// Een snelle keuze, of precies zoveel minuten als je wilt.
+function goalPicker() {
+  const set = (goal) => { state.goal = goal; save(); render(); };
+  const input = h('input', { type: 'number', id: 'minutes', inputmode: 'numeric', min: 1, max: study.MAX_GOAL, value: state.goal || '', placeholder: 'Vrij', onchange: (event) => { if (event.target.value) set(study.cleanGoal(event.target.value)); else render(); } });
+  const step = (by) => set(study.cleanGoal(by > 0 ? Math.floor(state.goal / 5) * 5 + 5 : Math.ceil(state.goal / 5) * 5 - 5));
+  return h('div', {}, h('span', { class: 'label' }, 'Hoe lang?'), choose(study.GOALS.map((n) => [n, n ? `${n} min` : 'Vrij']), state.goal, set),
+    h('div', { class: 'exact' }, h('button', { class: 'side', 'aria-label': '5 minuten minder', onclick: () => step(-1) }, '−'), h('label', {}, input, ' minuten'), h('button', { class: 'side', 'aria-label': '5 minuten meer', onclick: () => step(1) }, '+')));
+}
 function studyView() {
-  const list = [h('h2', { id: 'here-title' }), h('ul', { class: 'list', id: 'here' })];
+  const list = [h('p', { class: 'boost', id: 'boost' }), h('h2', { id: 'here-title' }), h('ul', { class: 'list', id: 'here' })];
   if (state.session) {
     const paused = state.session.since === null;
     return [
@@ -283,7 +311,7 @@ function studyView() {
   const subject = h('input', { type: 'text', id: 'subject', maxlength: 24, value: state.subject, placeholder: 'Bijvoorbeeld wiskunde', autocomplete: 'off', oninput: (event) => { state.subject = event.target.value.slice(0, 24); save(); } });
   return [
     state.rest && h('div', { class: 'block rest' }, h('div', { class: 'row' }, h('p', { class: 'grow' }, 'Pauze, nog ', h('b', { id: 'rest' })), h('button', { class: 'side', onclick: () => { state.rest = null; save(); render(); } }, 'Stop pauze'))),
-    h('div', {}, h('span', { class: 'label' }, 'Hoe lang?'), choose(study.GOALS.map((n) => [n, n ? `${n} min` : 'Vrij']), state.goal, (n) => { state.goal = n; save(); render(); })),
+    goalPicker(),
     h('button', { class: 'main', id: 'start', onclick: () => begin() }, 'Begin met studeren'),
     h('p', { class: 'note' }, 'Of tik in de klas op een vrije stoel: je mannetje loopt binnen, gaat zitten en je tijd begint.'),
     ...list,
@@ -299,6 +327,7 @@ const arrived = (on, now) => (!on.pause && !on.done && now - on.since < 15_000 ?
 function begin(seat = study.freeSeat(new Set(stage.seats.values()), stage.room.seats.length, state.seat ?? study.hash(myId()) % 12)) {
   state.rest = null;
   state.seat = seat ?? null;
+  together = 1;
   state.session = study.start({ room: state.room, goal: state.goal, how: state.how, subject: state.subject.trim(), seat }, net.now());
   emotesOpen = chatOpen = false;
   save(); announce(); stayAwake(); render();
@@ -308,16 +337,16 @@ function moveTo(seat) {
   save(); announce(); tick();
 }
 function togglePause() {
-  if (state.session.since === null) { study.resume(state.session, net.now()); stayAwake(); } else { study.pause(state.session, net.now()); study.bank(state, net.now()); }
+  if (state.session.since === null) { study.resume(state.session, net.now()); stayAwake(); } else { study.pause(state.session, net.now()); study.bank(state, net.now(), together); }
   save(); announce(); render();
 }
 function stop() {
-  const { goal } = state.session, result = study.finish(state, net.now()), won = study.rewards(state, net.now());
+  const { goal } = state.session, result = study.finish(state, net.now(), together), won = study.rewards(state, net.now());
   awake?.release?.().catch(() => {});
   save(); announce(); render();
   if (result.reached || won.goal || won.medals.length) chime();
   if (result.seconds < 60) return toast('Een sessie telt vanaf één minuut mee voor munten.');
-  ask(result.reached ? 'Doel gehaald!' : 'Goed gewerkt', [h('p', { class: 'big' }, study.spoken(result.seconds)), h('p', {}, ...coins(result.coins), result.bonus ? ` munten, met ${result.bonus} extra omdat je je doel haalde.` : ' munten verdiend.'), ...prizes(won).map((text) => h('p', {}, text))], [result.reached ? [`${study.REST[goal]} min pauze`, () => { state.rest = net.now() + study.REST[goal] * 60_000; save(); render(); }] : ['Naar de winkel', () => go('ik')], ['Klaar', null, true]]);
+  ask(result.reached ? 'Doel gehaald!' : 'Goed gewerkt', [h('p', { class: 'big' }, study.spoken(result.seconds)), h('p', {}, ...coins(result.coins), result.bonus ? ` munten, met ${result.bonus} extra omdat je je doel haalde.` : ' munten verdiend.'), result.together > 0 && h('p', {}, `Daarvan ${result.together} door samen te studeren.`), ...prizes(won).map((text) => h('p', {}, text))], [result.reached ? [`${study.restAfter(goal)} min pauze`, () => { state.rest = net.now() + study.restAfter(goal) * 60_000; save(); render(); }] : ['Naar de winkel', () => go('ik')], ['Klaar', null, true]]);
 }
 function doEmote(id) {
   myEmote = { id: id.slice(6), at: net.now() };
@@ -330,7 +359,7 @@ let leftAt = null;
 document.addEventListener('visibilitychange', () => {
   const { session } = state, now = net.now();
   if (document.hidden) {
-    if (session && session.since !== null && state.strict) { leftAt = now; study.pause(session, now); study.bank(state, now); save(); announce(); }
+    if (session && session.since !== null && state.strict) { leftAt = now; study.pause(session, now); study.bank(state, now, together); save(); announce(); }
     return;
   }
   if (session) stayAwake();
@@ -518,7 +547,7 @@ function inviteBlock() {
 }
 const openClass = () => net.enter(card(), (people) => { others = people; tick(); }, cheered, (messages) => { talk = messages; tick(); }).catch((error) => { console.error(error); toast(net.message(error)); });
 async function logOut() {
-  if (state.session) study.finish(state, net.now());
+  if (state.session) study.finish(state, net.now(), together);
   clearTimeout(saving);
   await net.writeSave(JSON.stringify(state)).catch(() => {});
   await net.signOut();
@@ -539,7 +568,7 @@ function newView() {
     h('div', {}, h('label', { class: 'label', for: 'name' }, 'Hoe heet je?'), name),
     h('button', { class: 'main', id: 'ready', disabled: !state.name.trim(), onclick: () => { state.name = state.name.trim().slice(0, 16); state.ready = true; save(); if (net.uid) openClass(); go('klas'); } }, 'Naar de klas'),
     ...lookPanel(),
-    h('p', { class: 'note' }, 'Met studeren verdien je munten: elke minuut één. Daarmee koop je kleren, emotes en meubels.'),
+    h('p', { class: 'note' }, 'Met studeren verdien je munten: elke minuut één, en meer als je samen studeert. Daarmee koop je kleren, emotes en meubels.'),
   ];
 }
 let signUp = true;

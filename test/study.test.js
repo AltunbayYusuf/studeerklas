@@ -17,9 +17,35 @@ test('elke minuut is een munt, ook als er vaak tussendoor wordt bewaard', () => 
 test('een gehaald doel geeft een bonus en telt niet verder', () => {
   const state = fresh(25);
   const result = s.finish(state, T + 300 * MIN);
-  assert.deepEqual(result, { seconds: 1500, coins: 30, bonus: 5, reached: true });
+  assert.deepEqual(result, { seconds: 1500, coins: 30, bonus: 5, together: 0, reached: true });
   assert.equal(state.coins, 30);
   assert.equal(state.session, null);
+});
+test('elk aantal minuten mag, en een langer doel geeft nooit minder extra', () => {
+  assert.deepEqual([25, 50, 90, 180].map(s.goalBonus), [5, 15, 30, 60]);
+  for (let goal = 1; goal <= s.MAX_GOAL; goal++) assert.ok(s.goalBonus(goal) >= s.goalBonus(goal - 1));
+  assert.deepEqual(['37', '0', '', '9999', '12.4', 'x'].map(s.cleanGoal), [37, 1, 1, 480, 12, 1]);
+  const state = fresh(37);
+  assert.equal(s.finish(state, T + 60 * MIN).seconds, 37 * 60);
+});
+test('samen studeren levert meer munten op, maar niet meer tijd', () => {
+  assert.deepEqual([0, 1, 2, 3, 5, 9].map(s.boost), [1, 1, 1.25, 1.5, 2, 2]);
+  const state = fresh(0);
+  for (let t = 7; t <= 20 * 60; t += 7) s.bank(state, T + t * 1000, 2);
+  s.bank(state, T + 20 * MIN, 2);
+  assert.equal(state.coins, 25);
+  assert.equal(state.total, 1200);
+  for (let n = 21; n <= 30; n++) s.bank(state, T + n * MIN); // de ander is weg
+  assert.deepEqual(s.finish(state, T + 30 * MIN), { seconds: 1800, coins: 35, bonus: 0, together: 5, reached: false });
+});
+test('na een lang gat telt de multiplier niet', () => {
+  const state = fresh(0);
+  s.bank(state, T + 60 * MIN, 5);
+  assert.equal(state.coins, 60);
+});
+test('alleen wie nu echt studeert telt mee voor de multiplier', () => {
+  const on = { since: T, done: 0, goal: 25 }, at = T + 2 * MIN;
+  assert.equal(s.crew([{ on, seen: at }, { on: { ...on, pause: true }, seen: at }, { on: null, seen: at }, { on, seen: T - 10 * MIN }, { on: { ...on, goal: 1 }, seen: at }], at), 1);
 });
 test('pauze telt niet mee', () => {
   const state = fresh();

@@ -13,7 +13,21 @@ export function weekStart(now) {
 export const weekKey = (now) => dayKey(weekStart(now));
 
 export const GOALS = [25, 50, 90, 0]; // minuten; 0 is zonder einde
-const BONUS = { 25: 5, 50: 15, 90: 30 };
+export const MAX_GOAL = 480;
+export const cleanGoal = (value) => Math.min(MAX_GOAL, Math.max(1, Math.round(Number(value)) || 1));
+// Extra munten voor een gehaald doel: 5 bij 25 minuten, 15 bij 50, 30 bij 90 en daarna langzaam tot 60.
+export function goalBonus(goal) {
+  if (goal < 25) return 0;
+  if (goal < 50) return Math.floor(5 + (goal - 25) * 0.4);
+  if (goal < 90) return Math.floor(15 + (goal - 50) * 0.375);
+  return Math.min(60, Math.floor(30 + (goal - 90) / 3));
+}
+export const restAfter = (goal) => (goal < 50 ? 5 : goal < 90 ? 10 : 20); // minuten pauze
+
+// Samen studeren loont: elke extra persoon geeft een kwart munt per minuut meer, tot het dubbele.
+export const boost = (people) => Math.min(2, 1 + 0.25 * (Math.max(1, people) - 1));
+export const boostText = (people) => `×${String(boost(people)).replace('.', ',')}`;
+const POINTS = 240; // vier punten per seconde, zodat ook kwart munten precies tellen
 const MAX_FREE = 4 * 3600; // wie vergeet te stoppen, krijgt hoogstens vier uur
 export const STALE = 210_000; // zo lang mag iemand niets van zich laten horen
 const limit = (session) => (session.goal ? session.goal * 60 : MAX_FREE);
@@ -33,8 +47,8 @@ export function resume(session, now) {
   if (session.since === null) session.since = now;
 }
 
-// Schrijft de tijd sinds de vorige keer bij. Elke volle minuut is een munt.
-export function bank(state, now) {
+// Schrijft de tijd sinds de vorige keer bij. Elke volle minuut is een munt, maal wat samen studeren opbrengt.
+export function bank(state, now, people = 1) {
   const { session } = state;
   const total = elapsed(session, now);
   const extra = total - session.banked;
@@ -50,17 +64,19 @@ export function bank(state, now) {
   if (names.length > 30) delete state.subjects[names.filter((name) => name !== subject).sort((a, b) => state.subjects[a] - state.subjects[b])[0]];
   if (new Date(now).getHours() < 8) state.early = true;
   state.total += extra;
-  state.coins += Math.floor(total / 60) - Math.floor(session.banked / 60);
+  const before = session.points ?? session.banked * 4;
+  session.points = before + extra * 4 * (extra * 1000 > STALE ? 1 : boost(people)); // na een lang gat weten we niet wie er was
+  state.coins += Math.floor(session.points / POINTS) - Math.floor(before / POINTS);
   session.banked = total;
 }
-export function finish(state, now) {
-  bank(state, now);
+export function finish(state, now, people = 1) {
+  bank(state, now, people);
   const { session } = state;
   const reached = session.goal > 0 && isDone(session, now);
-  const bonus = reached ? BONUS[session.goal] ?? 0 : 0;
+  const bonus = reached ? goalBonus(session.goal) : 0, earned = Math.floor((session.points ?? 0) / POINTS);
   state.coins += bonus;
   state.session = null;
-  return { seconds: session.banked, coins: Math.floor(session.banked / 60) + bonus, bonus, reached };
+  return { seconds: session.banked, coins: earned + bonus, bonus, together: earned - Math.floor(session.banked / 60), reached };
 }
 
 // De chat mag niet afleiden: één bericht per vijf minuten. De database bewaakt dit ook.
@@ -89,7 +105,6 @@ export const lastWeek = (days, now) => Array.from({ length: 7 }, (_, n) => {
   const at = dayBefore(now, 6 - n);
   return { name: ['zo', 'ma', 'di', 'wo', 'do', 'vr', 'za'][new Date(at).getDay()], seconds: days[dayKey(at)] ?? 0, today: n === 6 };
 });
-export const REST = { 25: 5, 50: 10, 90: 20 }; // minuten pauze na een gehaald doel
 export const DAY_BONUS = 15;
 const HOUR = 3600;
 const most = (days) => Math.max(0, ...Object.values(days));
@@ -126,6 +141,8 @@ export const isHere = (person, now) => Boolean(person.on) && now - person.seen <
 export function sessionTime(on, now) {
   return elapsed({ goal: on.goal ?? 0, done: on.done ?? 0, since: on.pause ? null : on.since }, now);
 }
+// Wie nu echt studeert: niet op pauze en niet voorbij het eigen doel.
+export const crew = (people, now) => people.filter((person) => isHere(person, now) && !person.on.pause && sessionTime(person.on, now) < limit(person.on)).length;
 export function timeOf(person, span, now) {
   const live = isHere(person, now) ? Math.max(0, sessionTime(person.on, now) - (person.on.banked ?? 0)) : 0;
   if (span === 'total') return (person.total || 0) + live;

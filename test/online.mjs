@@ -43,6 +43,8 @@ await a.getByRole('button', { name: 'Ranglijst' }).click();
 await a.getByText('Bilal').waitFor();
 await a.getByRole('button', { name: 'Studeren', exact: true }).click();
 await b.getByRole('button', { name: 'Studeren', exact: true }).click();
+await b.fill('#minutes', '37');
+await b.locator('#minutes').blur();
 await sit(b, 5);
 await a.locator('#here').getByText('Bilal').waitFor();
 await a.waitForFunction(() => [...stage.people.values()].some(({ person, at }) => person.name === 'Bilal' && at.walking)); // Anna ziet Bilal binnenlopen
@@ -56,6 +58,8 @@ await b.getByRole('button', { name: 'Emotes' }).click();
 await b.getByRole('button', { name: 'Zwaaien' }).click();
 await a.locator('.tag', { hasText: 'Bilal' }).waitFor();
 await a.waitForFunction(() => document.querySelectorAll('.tag:not([hidden])').length === 2);
+await a.locator('#here').getByText('van 37 min').waitFor();
+await a.locator('#boost').getByText('Jullie studeren met 2: munten ×1,25.').waitFor();
 if (out) { await a.waitForTimeout(500); await a.screenshot({ path: `${out}/online.png` }); }
 await a.getByRole('button', { name: 'Moedig Bilal aan' }).click();
 await b.getByText('Anna moedigt je aan!').waitFor();
@@ -67,6 +71,7 @@ await a.locator('#talk').getByText('<b>Hoi</b> allemaal').waitFor();
 assert.equal(await b.isDisabled('#send'), true);
 await b.click('#pause');
 await a.locator('#here').getByText('pauze').waitFor();
+await a.locator('#boost').getByText('Studeer je samen').waitFor(); // op pauze telt niet mee
 await b.context().close(); // weg zonder te stoppen: de server haalt je uit de klas
 await a.locator('#here').getByText('Bilal').waitFor({ state: 'detached' });
 
