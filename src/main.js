@@ -23,7 +23,7 @@ function h(tag, props = {}, ...kids) {
 
 // --- Bewaren ---
 const KEY = 'studeerklas';
-const fresh = () => ({ v: 1, at: 0, name: '', look: structuredClone(START_LOOK), home: structuredClone(START_HOME), owned: { 'huis-bed': 1, 'huis-plant': 1 }, coins: 0, earned: true, total: 0, day: null, week: null, session: null, room: 'klas', goal: 25, how: 'schrijven', subject: '', full: true, seat: null, days: {}, subjects: {}, medals: {}, cheered: 0, early: false, dayGoal: 60, goalPaid: '', rest: null, chatAt: 0 });
+const fresh = () => ({ v: 1, at: 0, name: '', look: structuredClone(START_LOOK), home: structuredClone(START_HOME), owned: { 'huis-bed': 1, 'huis-plant': 1 }, coins: 0, earned: true, total: 0, day: null, week: null, session: null, room: 'klas', goal: 25, how: 'schrijven', subject: '', seat: null, days: {}, subjects: {}, medals: {}, cheered: 0, early: false, dayGoal: 60, goalPaid: '', rest: null, chatAt: 0 });
 function read(text) {
   try {
     const found = JSON.parse(text);
@@ -322,8 +322,7 @@ function studyView() {
     ...list,
     h('div', {}, h('label', { class: 'label', for: 'subject' }, 'Wat studeer je?'), subject),
     h('div', {}, h('span', { class: 'label' }, 'Wat doet je mannetje?'), choose([['schrijven', 'Schrijven'], ['typen', 'Laptop'], ['lezen', 'Lezen']], state.how, (how) => { state.how = how; save(); render(); })),
-    h('p', { class: 'note' }, phone ? 'Verlaat je de app of vergrendel je je scherm, dan staat je tijd stil.' : 'Ga je naar een ander tabblad, dan staat je tijd stil.'),
-    !phone && h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'full', checked: state.full, onchange: (event) => { state.full = event.target.checked; save(); } }), h('span', {}, 'Studeer in volledig scherm. Ga je eruit, dan staat je tijd stil')),
+    h('p', { class: 'note' }, phone ? 'Verlaat je de app of vergrendel je je scherm, dan staat je tijd stil.' : 'Je studeert in volledig scherm. Ga je eruit, dan staat je tijd stil.'),
     chatBlock(),
     h('p', { class: 'note' }, 'Tip voor iPhone: zet ook een Focus aan via Instellingen, dan krijg je geen meldingen. Laat dit scherm open terwijl je studeert.'),
   ];
@@ -367,7 +366,7 @@ let leftAt = null, filled = false; // filled: deze sessie draait in volledig sch
 const inFull = () => Boolean(document.fullscreenElement);
 function fillScreen() {
   filled = false;
-  if (!phone && state.full) document.documentElement.requestFullscreen?.().catch((error) => console.warn(error)); // lukt het niet, dan studeer je gewoon in het venster
+  if (!phone) document.documentElement.requestFullscreen?.().catch((error) => console.warn(error)); // lukt het niet, dan studeer je gewoon in het venster
 }
 function hold(now) {
   const { session } = state;
@@ -394,9 +393,6 @@ document.addEventListener('fullscreenchange', () => {
   if (inFull()) { filled = true; return; }
   if (filled && hold(net.now())) { toast('Je ging uit volledig scherm. Je tijd staat op pauze.'); render(); }
 });
-// In volledig scherm telt ook een ander venster ervoor als weggaan. Even wachten, want de focus springt soms kort weg.
-addEventListener('blur', () => { if (inFull()) setTimeout(() => { if (inFull() && !document.hasFocus()) away(); }, 300); });
-addEventListener('focus', () => { if (!document.hidden && leftAt !== null) back(); });
 
 // --- Mannetje en winkel ---
 const LOOK_TABS = [['hair', 'Haar'], ['skin', 'Huid'], ['top', 'Kleren'], ['hat', 'Hoofd'], ['eyes', 'Bril'], ['emote', 'Emotes']];
